@@ -17,3 +17,7 @@ function tutorpress_pmpro_lds_cleanup() {
 	foreach ( $r['posts'] as $id ) { wp_delete_post( (int) $id, true ); }
 	$r = array( 'posts' => array(), 'hooks' => array(), 'transients' => array(), 'locks' => array(), 'cache' => array(), 'wpdb' => array() );
 }
+function tutorpress_pmpro_lds_unhook_p20_shutdown() {
+	$pairs = array( array( 'rest_after_insert_courses', 20, 'reconcile_course_levels_rest' ), array( 'rest_after_insert_course-bundle', 20, 'reconcile_bundle_levels_rest' ), array( 'save_post_courses', 999, 'schedule_reconcile_course_levels' ), array( 'save_post_course-bundle', 999, 'schedule_reconcile_bundle_levels' ) );
+	foreach ( $pairs as $x ) { foreach ( (array) ( $GLOBALS['wp_filter'][ $x[0] ]->callbacks[ $x[1] ] ?? array() ) as $h ) { if ( is_array( $h['function'] ) && $h['function'][0] instanceof \TUTORPRESS_PMPRO\Init && $x[2] === $h['function'][1] ) { remove_action( $x[0], $h['function'], $x[1] ); } } }
+}

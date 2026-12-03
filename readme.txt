@@ -1,0 +1,17 @@
+=== TutorPress - PMPro Integration ===
+Contributors: brandonmeyer, indigetal-webcraft
+Requires at least: 5.8
+Tested up to: 7.1
+Stable tag: 1.0.8
+Requires PHP: 7.4
+License: GPLv2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+
+== Description ==
+Integrate Paid Memberships Pro with Tutor LMS via the TutorPress addon.
+
+== Changelog ==
+= 1.0.9 =
+* A one-time course's or bundle's PMPro level now takes the saved price on every save, including levels that already have members. Existing members keep what they paid, because PMPro applies level price changes to new members only.
+* Bundles no longer write their checkout price into the Tutor sale-price field.
+* After updating, re-save each one-time course and bundle so its level picks up the current price. The update doesn't do this automatically.

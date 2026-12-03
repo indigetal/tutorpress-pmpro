@@ -4,7 +4,11 @@
  * Plugin URI: https://www.paidmembershipspro.com/
  * Description: Integrate Paid Memberships Pro with Tutor LMS via the TutorPress addon.
  * Version: 1.0.8
+ * Requires at least: 5.8
+ * Requires PHP: 7.4
  * Author: Indigetal WebCraft
+ * License: GPLv2 or later
+ * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain: tutorpress-pmpro
  */
 
