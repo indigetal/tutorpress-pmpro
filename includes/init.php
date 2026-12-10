@@ -1347,7 +1347,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		try {
 		// Step 2: Association discovery and context extraction
-		$disc = $this->discover_pmpro_levels( $course_id, 'reconcile_course' ); if ( ! empty( $disc['incomplete'] ) ) { $this->report_p20_operation( array( 'object_id' => $course_id, 'branch' => ( 'free' === get_post_meta( $course_id, '_tutor_course_price_type', true ) ) ? 'free' : (string) get_post_meta( $course_id, 'tutor_course_selling_option', true ), 'intent' => array( 'selling_option' => get_post_meta( $course_id, 'tutor_course_selling_option', true ), 'price_type' => get_post_meta( $course_id, '_tutor_course_price_type', true ) ), 'reason' => 'incomplete_discovery' ) ); return; }
+		$disc = $this->discover_pmpro_levels( $course_id, 'reconcile_course' ); if ( ! empty( $disc['incomplete'] ) ) { $this->report_reconcile_result( array( 'object_id' => $course_id, 'branch' => ( 'free' === get_post_meta( $course_id, '_tutor_course_price_type', true ) ) ? 'free' : (string) get_post_meta( $course_id, 'tutor_course_selling_option', true ), 'intent' => array( 'selling_option' => get_post_meta( $course_id, 'tutor_course_selling_option', true ), 'price_type' => get_post_meta( $course_id, '_tutor_course_price_type', true ) ), 'reason' => 'incomplete_discovery' ) ); return; }
 		$marked = array_map( 'intval', array_merge( (array) $disc['marked_one_time_ids'], (array) $disc['marked_recurring_ids'] ) );
 		$one_time_ids = array_values( array_diff( array_map( 'intval', (array) $disc['one_time_ids'] ), $marked ) );
 		$recurring_ids = array_values( array_diff( array_map( 'intval', (array) $disc['recurring_ids'] ), $marked ) );
@@ -1359,25 +1359,25 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		// Branch handling: free / membership / subscription / one_time / both / all
 		if ( 'free' === $price_type ) {
-			$this->report_p20_operation( $op = $this->p20_op( $course_id, 'free', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_free_branch( $course_id, $state ) ) ); $this->apply_p20_stale_ids( $course_id, $state, $op );
+			$this->report_reconcile_result( $op = $this->build_reconcile_result( $course_id, 'free', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_free_branch( $course_id, $state ) ) ); $this->clean_up_stale_level_ids( $course_id, $state, $op );
 			return;
 		}
 		if ( 'membership' === $selling_option ) {
-			$this->report_p20_operation( $op = $this->p20_op( $course_id, 'membership', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_membership_branch( $course_id, $state ) ) ); $this->apply_p20_stale_ids( $course_id, $state, $op );
+			$this->report_reconcile_result( $op = $this->build_reconcile_result( $course_id, 'membership', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_membership_branch( $course_id, $state ) ) ); $this->clean_up_stale_level_ids( $course_id, $state, $op );
 			return;
 		}
 		if ( 'subscription' === $selling_option ) {
-			$this->report_p20_operation( $op = $this->p20_op( $course_id, 'subscription', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_subscription_branch( $course_id, $state ) ) ); $this->apply_p20_stale_ids( $course_id, $state, $op );
+			$this->report_reconcile_result( $op = $this->build_reconcile_result( $course_id, 'subscription', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_subscription_branch( $course_id, $state ) ) ); $this->clean_up_stale_level_ids( $course_id, $state, $op );
 			return;
 		}
 		if ( 'one_time' === $selling_option ) {
-			$this->report_p20_operation( $op = $this->p20_op( $course_id, 'one_time', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_one_time_branch( $course_id, $state ) ) ); $this->apply_p20_stale_ids( $course_id, $state, $op );
+			$this->report_reconcile_result( $op = $this->build_reconcile_result( $course_id, 'one_time', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_one_time_branch( $course_id, $state ) ) ); $this->clean_up_stale_level_ids( $course_id, $state, $op );
 			return;
 		}
 		if ( 'both' === $selling_option || 'all' === $selling_option ) {
 			$this->handle_both_and_all_branch( $course_id, $state );
 		}
-		$this->apply_p20_stale_ids( $course_id, $state );
+		$this->clean_up_stale_level_ids( $course_id, $state );
 		} finally {
 			// Safety net: ensure levels for non-published courses have signups disabled.
 			// Branch handlers (one_time, both/all) may auto-create levels with allow_signups=1 (MySQL default).
@@ -1410,7 +1410,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$did_work = false;
 		try {
 		// Step 2: Association discovery and context extraction
-		$disc = $this->discover_pmpro_levels( $bundle_id, 'reconcile_bundle' ); if ( ! empty( $disc['incomplete'] ) ) { $this->report_p20_operation( array( 'object_id' => $bundle_id, 'branch' => ( 'free' === get_post_meta( $bundle_id, '_tutor_course_price_type', true ) ) ? 'free' : (string) get_post_meta( $bundle_id, 'tutor_course_selling_option', true ), 'intent' => array( 'selling_option' => get_post_meta( $bundle_id, 'tutor_course_selling_option', true ), 'price_type' => get_post_meta( $bundle_id, '_tutor_course_price_type', true ) ), 'reason' => 'incomplete_discovery' ) ); $did_work = true; return; }
+		$disc = $this->discover_pmpro_levels( $bundle_id, 'reconcile_bundle' ); if ( ! empty( $disc['incomplete'] ) ) { $this->report_reconcile_result( array( 'object_id' => $bundle_id, 'branch' => ( 'free' === get_post_meta( $bundle_id, '_tutor_course_price_type', true ) ) ? 'free' : (string) get_post_meta( $bundle_id, 'tutor_course_selling_option', true ), 'intent' => array( 'selling_option' => get_post_meta( $bundle_id, 'tutor_course_selling_option', true ), 'price_type' => get_post_meta( $bundle_id, '_tutor_course_price_type', true ) ), 'reason' => 'incomplete_discovery' ) ); $did_work = true; return; }
 		$marked = array_map( 'intval', array_merge( (array) $disc['marked_one_time_ids'], (array) $disc['marked_recurring_ids'] ) );
 		$one_time_ids = array_values( array_diff( array_map( 'intval', (array) $disc['one_time_ids'] ), $marked ) );
 		$recurring_ids = array_values( array_diff( array_map( 'intval', (array) $disc['recurring_ids'] ), $marked ) );
@@ -1429,22 +1429,22 @@ if ( ! defined( 'ABSPATH' ) ) {
 		// (TutorPress bundles default to price_type='free', but selling_option takes precedence)
 		$is_paid_selling_option = in_array( $selling_option, array( 'subscription', 'one_time', 'both', 'all' ), true );
 		if ( '' !== $selling_option && ( 'free' === $price_type || $regular_price <= 0 ) && ! $is_paid_selling_option ) {
-			$this->report_p20_operation( $op = $this->p20_op( $bundle_id, 'free', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_free_branch( $bundle_id, $state ) ) ); $this->apply_p20_stale_ids( $bundle_id, $state, $op );
+			$this->report_reconcile_result( $op = $this->build_reconcile_result( $bundle_id, 'free', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_free_branch( $bundle_id, $state ) ) ); $this->clean_up_stale_level_ids( $bundle_id, $state, $op );
 			$did_work = true;
 			return;
 		}
 		if ( 'membership' === $selling_option ) {
-			$this->report_p20_operation( $op = $this->p20_op( $bundle_id, 'membership', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_membership_branch( $bundle_id, $state ) ) ); $this->apply_p20_stale_ids( $bundle_id, $state, $op );
+			$this->report_reconcile_result( $op = $this->build_reconcile_result( $bundle_id, 'membership', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_membership_branch( $bundle_id, $state ) ) ); $this->clean_up_stale_level_ids( $bundle_id, $state, $op );
 			$did_work = true;
 			return;
 		}
 		if ( 'subscription' === $selling_option ) {
-			$this->report_p20_operation( $op = $this->p20_op( $bundle_id, 'subscription', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_subscription_branch( $bundle_id, $state, 'course-bundle' ) ) ); $this->apply_p20_stale_ids( $bundle_id, $state, $op );
+			$this->report_reconcile_result( $op = $this->build_reconcile_result( $bundle_id, 'subscription', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_subscription_branch( $bundle_id, $state, 'course-bundle' ) ) ); $this->clean_up_stale_level_ids( $bundle_id, $state, $op );
 			$did_work = true;
 			return;
 		}
 		if ( 'one_time' === $selling_option ) {
-			$this->report_p20_operation( $op = $this->p20_op( $bundle_id, 'one_time', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_one_time_branch( $bundle_id, $state, 'course-bundle' ) ) ); $this->apply_p20_stale_ids( $bundle_id, $state, $op );
+			$this->report_reconcile_result( $op = $this->build_reconcile_result( $bundle_id, 'one_time', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_one_time_branch( $bundle_id, $state, 'course-bundle' ) ) ); $this->clean_up_stale_level_ids( $bundle_id, $state, $op );
 			$did_work = true;
 			return;
 		}
@@ -1452,7 +1452,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			$this->handle_both_and_all_branch( $bundle_id, $state, 'course-bundle' );
 			$did_work = true;
 		}
-		$this->apply_p20_stale_ids( $bundle_id, $state );
+		$this->clean_up_stale_level_ids( $bundle_id, $state );
 		} finally {
 			// Safety net: ensure levels for non-published bundles have signups disabled.
 			if ( 'publish' !== get_post_status( $bundle_id ) ) {
@@ -1465,8 +1465,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 	}
 
-	/** Apply frozen P20 stale IDs after live success/no-op. */
-	private function apply_p20_stale_ids( $oid, $state, $op = null ) {
+	/** Apply frozen reconcile stale IDs after live success/no-op. */
+	private function clean_up_stale_level_ids( $oid, $state, $op = null ) {
 		if ( is_array( $op ) && ( ! empty( $op['reason'] ) || ! empty( $op['unprocessed_ids'] ) ) ) { return; }
 		$oid = (int) $oid; $ids = array_values( array_filter( array_map( 'intval', (array) ( isset( $state['stale_ids'] ) ? $state['stale_ids'] : array() ) ) ) ); if ( ! $ids ) { return; } if ( ! class_exists( '\\TUTORPRESS_PMPRO\\PMPro_Level_Cleanup' ) ) { require_once $this->path . 'includes/utilities/class-pmpro-level-cleanup.php'; }
 		foreach ( $ids as $sid ) { $out = PMPro_Level_Cleanup::cleanup_missing_level( $oid, (int) $sid ); if ( 'ok' !== $out ) { error_log( '[TP-PMPRO] stale_cleanup object=' . $oid . ' level=' . (int) $sid . ' result=' . sanitize_key( (string) $out ) ); return; } }
@@ -1474,7 +1474,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	}
 
 	/**
-	 * Apply guarded deletion to a typed live ID set for P20 reconciliation.
+	 * Apply guarded deletion to a typed live ID set for reconciliation.
 	 *
 	 * Preflights every ID with Guard::evaluate. `protected`, `ineligible`, and
 	 * `ownership_conflict` halt the whole set: no coordinator, no empty-group
@@ -1749,22 +1749,22 @@ if ( ! defined( 'ABSPATH' ) ) {
 	}
 
 	/**
-	 * Classify applicator rows into one P20 reporter payload.
+	 * Classify applicator rows into one reconcile reporter payload.
 	 *
 	 * @param int    $oid    Course or bundle post ID.
 	 * @param string $branch Selling-option branch.
 	 * @param array  $intent `selling_option` and `price_type` keys only.
 	 * @param array  $rows   Ordered `array( int $id, string $code )` rows.
-	 * @return array Payload for report_p20_operation(); empty reason is silent.
+	 * @return array Payload for report_reconcile_result(); empty reason is silent.
 	 */
-	private function p20_op( $oid, $branch, $intent, $rows ) {
+	private function build_reconcile_result( $oid, $branch, $intent, $rows ) {
 		$intended = array(); $committed = array(); $blocked = array(); $unprocessed = array(); $halt = false; $stop = false; $failed = '';
 		foreach ( (array) $rows as $row ) { $id = isset( $row[0] ) ? absint( $row[0] ) : 0; $code = isset( $row[1] ) ? sanitize_key( (string) $row[1] ) : ''; if ( $id <= 0 ) { continue; } $intended[] = $id; if ( in_array( $code, array( 'ok', 'committed_with_warning' ), true ) ) { $committed[] = $id; } elseif ( 'unprocessed' === $code ) { $unprocessed[] = $id; } else { $blocked[] = $id; if ( '' === $failed ) { $failed = $code; } if ( in_array( $code, array( 'protected', 'ineligible', 'ownership_conflict' ), true ) ) { $halt = true; } else { $stop = true; } } }
 		return array( 'object_id' => (int) $oid, 'branch' => $branch, 'intent' => is_array( $intent ) ? $intent : array(), 'intended_ids' => $intended, 'committed_ids' => $committed, 'blocked_ids' => $blocked, 'unprocessed_ids' => $unprocessed, 'reason' => ( $stop ? 'runtime_failure' : ( $halt && ! $committed ? 'preflight_halt' : '' ) ), 'failed_code' => $failed );
 	}
 
 	/**
-	 * Report one P20 operation: log-only events, then at most one blocked action.
+	 * Report one reconcile operation: log-only events, then at most one blocked action.
 	 *
 	 * Extra IDs log with no action. Action reasons log first, then fire
 	 * `tutorpress_pmpro_level_deletion_blocked`. Catch `\Throwable`. Success/no-op is silent. No payment, user, or postmeta writes.
@@ -1787,15 +1787,15 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * }
 	 * @return void
 	 */
-	private function report_p20_operation( $op ) {
+	private function report_reconcile_result( $op ) {
 		$op = is_array( $op ) ? $op : array(); $oid = isset( $op['object_id'] ) ? absint( $op['object_id'] ) : 0; $branch = isset( $op['branch'] ) ? sanitize_key( (string) $op['branch'] ) : ''; $intent = ( isset( $op['intent'] ) && is_array( $op['intent'] ) ) ? $op['intent'] : array(); $ids = function( $k ) use ( $op ) { return array_values( array_unique( array_filter( array_map( 'absint', (array) ( isset( $op[ $k ] ) ? $op[ $k ] : array() ) ) ) ) ); }; $allow_ev = array( 'skipped_non_allowed_survivor', 'non_target_extra', 'postmeta_append_ambiguous' ); $allow_r = array( 'incomplete_discovery', 'preflight_halt', 'runtime_failure', 'dependent_write_failure' ); $allow_s = array( 'markers', 'course_page', 'group', 'pricing' );
-		foreach ( array_intersect( $allow_ev, array_map( 'sanitize_key', array_map( 'strval', (array) ( isset( $op['events'] ) ? $op['events'] : array() ) ) ) ) as $ev ) { error_log( '[TP-PMPRO] p20_event=' . $ev . ' object=' . $oid . ' branch=' . $branch ); }
-		foreach ( $ids( 'extra_one_time_ids' ) as $xid ) { error_log( '[TP-PMPRO] p20_event=non_target_extra object=' . $oid . ' extra_id=' . $xid ); }
+		foreach ( array_intersect( $allow_ev, array_map( 'sanitize_key', array_map( 'strval', (array) ( isset( $op['events'] ) ? $op['events'] : array() ) ) ) ) as $ev ) { error_log( '[TP-PMPRO] reconcile_event=' . $ev . ' object=' . $oid . ' branch=' . $branch ); }
+		foreach ( $ids( 'extra_one_time_ids' ) as $xid ) { error_log( '[TP-PMPRO] reconcile_event=non_target_extra object=' . $oid . ' extra_id=' . $xid ); }
 		$reason = isset( $op['reason'] ) ? sanitize_key( (string) $op['reason'] ) : ''; if ( ! in_array( $reason, $allow_r, true ) ) { return; }
 		$stage = isset( $op['failed_stage'] ) ? sanitize_key( (string) $op['failed_stage'] ) : '';
 		$payload = array( 'object_id' => $oid, 'branch' => $branch, 'intent' => array( 'selling_option' => isset( $intent['selling_option'] ) ? sanitize_key( (string) $intent['selling_option'] ) : '', 'price_type' => isset( $intent['price_type'] ) ? sanitize_key( (string) $intent['price_type'] ) : '' ), 'intended_ids' => $ids( 'intended_ids' ), 'committed_ids' => $ids( 'committed_ids' ), 'blocked_ids' => $ids( 'blocked_ids' ), 'unprocessed_ids' => $ids( 'unprocessed_ids' ), 'reason' => $reason, 'failed_code' => isset( $op['failed_code'] ) ? sanitize_key( (string) $op['failed_code'] ) : '', 'failed_stage' => ( 'dependent_write_failure' === $reason && in_array( $stage, $allow_s, true ) ) ? $stage : '', 'warnings' => array_values( array_filter( array_map( 'sanitize_key', array_map( 'strval', (array) ( isset( $op['warnings'] ) ? $op['warnings'] : array() ) ) ) ) ) );
-		error_log( '[TP-PMPRO] p20_blocked reason=' . $reason . ' object=' . $oid . ' branch=' . $branch . ' failed_code=' . $payload['failed_code'] . ' failed_stage=' . $payload['failed_stage'] );
-		try { do_action( 'tutorpress_pmpro_level_deletion_blocked', $payload ); } catch ( \Throwable $t ) { error_log( '[TP-PMPRO] p20_action_listener ' . $t->getMessage() ); }
+		error_log( '[TP-PMPRO] reconcile_blocked reason=' . $reason . ' object=' . $oid . ' branch=' . $branch . ' failed_code=' . $payload['failed_code'] . ' failed_stage=' . $payload['failed_stage'] );
+		try { do_action( 'tutorpress_pmpro_level_deletion_blocked', $payload ); } catch ( \Throwable $t ) { error_log( '[TP-PMPRO] reconcile_blocked_listener_error ' . $t->getMessage() ); }
 	}
 
 	/**
@@ -2102,7 +2102,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	/**
 	 * Required-mode read-only PMPro level discovery.
 	 *
-	 * A non-ok removal-state read for `p10`, `reconcile_course`, or
+	 * A non-ok removal-state read for `auto_create`, `reconcile_course`, and
 	 * `reconcile_bundle` returns the incomplete result. An ok read, including
 	 * empty metadata, keeps the marked arrays. `permanent_course` and
 	 * `permanent_bundle` do not read removal state.
@@ -2113,12 +2113,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 */
 	public function discover_pmpro_levels( $object_id, $mode ) {
 		$inc = array( 'incomplete' => true, 'ids' => array(), 'stale_ids' => array(), 'rows' => array(), 'one_time_ids' => array(), 'recurring_ids' => array(), 'marked_one_time_ids' => array(), 'marked_recurring_ids' => array() );
-		if ( ! in_array( $mode, array( 'permanent_course', 'permanent_bundle', 'reconcile_course', 'reconcile_bundle', 'p10' ), true ) ) { return $inc; }
+		if ( ! in_array( $mode, array( 'permanent_course', 'permanent_bundle', 'reconcile_course', 'reconcile_bundle', 'auto_create' ), true ) ) { return $inc; }
 		global $wpdb;
-		if ( ! isset( $wpdb->pmpro_membership_levels ) || ( 'p10' !== $mode && ! isset( $wpdb->pmpro_memberships_pages ) ) ) { return $inc; }
+		if ( ! isset( $wpdb->pmpro_membership_levels ) || ( 'auto_create' !== $mode && ! isset( $wpdb->pmpro_memberships_pages ) ) ) { return $inc; }
 		if ( in_array( $mode, array( 'permanent_bundle', 'reconcile_course', 'reconcile_bundle' ), true ) && ! isset( $wpdb->pmpro_membership_levelmeta ) ) { return $inc; }
 		$pages = array();
-		if ( 'p10' !== $mode ) { $wpdb->last_error = ''; $pages = $wpdb->get_col( $wpdb->prepare( "SELECT membership_id FROM {$wpdb->pmpro_memberships_pages} WHERE page_id = %d", (int) $object_id ) ); if ( '' !== (string) $wpdb->last_error ) { return $inc; } }
+		if ( 'auto_create' !== $mode ) { $wpdb->last_error = ''; $pages = $wpdb->get_col( $wpdb->prepare( "SELECT membership_id FROM {$wpdb->pmpro_memberships_pages} WHERE page_id = %d", (int) $object_id ) ); if ( '' !== (string) $wpdb->last_error ) { return $inc; } }
 		$meta = get_post_meta( (int) $object_id, '_tutorpress_pmpro_levels', true );
 		$rev = array();
 		if ( in_array( $mode, array( 'permanent_bundle', 'reconcile_course', 'reconcile_bundle' ), true ) ) {
@@ -2139,7 +2139,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 		$marked_ot = array();
 		$marked_rc = array();
-		if ( in_array( $mode, array( 'p10', 'reconcile_course', 'reconcile_bundle' ), true ) ) {
+		if ( in_array( $mode, array( 'auto_create', 'reconcile_course', 'reconcile_bundle' ), true ) ) {
 			$read = PMPro_Level_Removal_State::get_object_state( (int) $object_id );
 			if ( ! isset( $read['result'] ) || 'ok' !== $read['result'] ) {
 				return $inc;
@@ -2549,17 +2549,18 @@ if ( ! defined( 'ABSPATH' ) ) {
 	}
 
 	/**
-	 * Write complete ownership evidence after a successful P10 new insert.
+	 * Writes the ownership markers for a level that auto-create has just inserted.
+	 * For a course it also writes the page row and the course group mapping.
+	 * For a bundle it writes the group mapping.
 	 *
-	 * Sets managed/reverse markers, then type-specific course page or bundle
-	 * group mapping. Does not repair existing levels, replace postmeta, or set pricing.
+	 * Does not repair existing levels, replace postmeta, or set pricing.
 	 *
 	 * @param int    $oid Course or bundle post ID.
 	 * @param int    $lid Newly inserted PMPro level ID.
 	 * @param string $pt  Post type (`courses` or `course-bundle`).
-	 * @return bool|void Bundle mapping result, or true when the course markers and course page read back.
+	 * @return bool|void True when the course markers, the course page, and the course group mapping read back, or the bundle mapping result.
 	 */
-	private function write_p10_new_insert_evidence( $oid, $lid, $pt ) {
+	private function link_new_one_time_level( $oid, $lid, $pt ) {
 		$oid = (int) $oid; $lid = (int) $lid;
 		if ( $oid <= 0 || $lid <= 0 ) { return; }
 		$marked = $this->write_one_time_ownership_markers( $oid, $lid, $pt );
@@ -2569,14 +2570,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 		\TUTORPRESS_PMPRO\PMPro_Association::ensure_course_level_association( $oid, $lid );
 		global $wpdb;
-		return $marked && (bool) $wpdb->get_var( $wpdb->prepare( "SELECT page_id FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $lid, $oid ) );
+		$page = (bool) $wpdb->get_var( $wpdb->prepare( "SELECT page_id FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $lid, $oid ) );
+		$group = self::add_level_to_course_group( $oid, $lid, $pt );
+		return $marked && $page && true === $group;
 	}
 
 	/**
 	 * Auto-create a one-time PMPro level when selling_option is one_time.
 	 *
-	 * P10 discovery is listed-postmeta-only. Incomplete and both/others return
-	 * without P10 mutation. Free and subscription use the typed applicator.
+	 * Auto-create discovery is listed-postmeta-only. Incomplete and both/others return
+	 * without auto-create mutation. Free and subscription use the typed applicator.
 	 * One-time targets listed live recurring when price is positive.
 	 *
 	 * @param int    $object_id   The course or bundle ID.
@@ -2599,44 +2602,44 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		// Check selling_option value (use standard Tutor Core meta key)
 		$selling_option = get_post_meta( $object_id, 'tutor_course_selling_option', true );
-		// P10 listed-postmeta discovery. Free/subscription/both do not mutate here.
+		// Auto-create listed-postmeta discovery. Free/subscription/both do not mutate here.
 		// One-time uses the typed applicator when price is positive.
 		if ( ! in_array( $selling_option, array( 'one_time', 'subscription', 'both' ), true ) ) {
 			// Membership/other: fall through to discovery, then the no-deletion return.
 		}
 
-		// Listed-postmeta-only P10 discovery. Incomplete returns with no mutation.
+		// Listed-postmeta-only auto-create discovery. Incomplete returns with no mutation.
 
-		$disc = $this->discover_pmpro_levels( $object_id, 'p10' ); if ( ! empty( $disc['incomplete'] ) ) { return; }
+		$disc = $this->discover_pmpro_levels( $object_id, 'auto_create' ); if ( ! empty( $disc['incomplete'] ) ) { return; }
 		$marked = array_map( 'intval', array_merge( (array) $disc['marked_one_time_ids'], (array) $disc['marked_recurring_ids'] ) );
 		$one_time_ids = array_values( array_diff( array_map( 'intval', (array) $disc['one_time_ids'] ), $marked ) );
 		$recurring_ids = array_values( array_diff( array_map( 'intval', (array) $disc['recurring_ids'] ), $marked ) );
 		$valid_ids = array_values( array_merge( $one_time_ids, $recurring_ids ) );
 
 		if ( empty( $valid_ids ) && ! empty( $disc['stale_ids'] ) ) {
-			// Stale listed IDs remain in current meta for P20.
+			// Stale listed IDs remain in current meta for reconcile.
 		}
 
 		$price_type = get_post_meta( $object_id, '_tutor_course_price_type', true );
-		$p10_state = array( 'stale_ids' => isset( $disc['stale_ids'] ) ? $disc['stale_ids'] : array() );
-		if ( 'free' === $price_type ) { // listed live all via typed applicator; P20 still runs.
-			$this->apply_typed_live_deletes( $object_id, $valid_ids, $p10_state ); return;
+		$auto_create_state = array( 'stale_ids' => isset( $disc['stale_ids'] ) ? $disc['stale_ids'] : array() );
+		if ( 'free' === $price_type ) { // listed live all via typed applicator; reconcile still runs.
+			$this->apply_typed_live_deletes( $object_id, $valid_ids, $auto_create_state ); return;
 		}
-		if ( 'subscription' === $selling_option ) { // listed live one-time via typed applicator; P20 still runs.
-			$this->apply_typed_live_deletes( $object_id, $one_time_ids, $p10_state ); return;
+		if ( 'subscription' === $selling_option ) { // listed live one-time via typed applicator; reconcile still runs.
+			$this->apply_typed_live_deletes( $object_id, $one_time_ids, $auto_create_state ); return;
 		}
 
 		if ( 'one_time' !== $selling_option ) {
-			// Both/others: no P10 meta rewrite or deletion.
+			// Both/others: no auto-create meta rewrite or deletion.
 			return;
 		}
 
 		$regular_price = get_post_meta( $object_id, 'tutor_course_price', true );
 		if ( empty( $regular_price ) || $regular_price <= 0 ) {
-			return; // P10 no-deletion/no-upsert.
+			return; // Auto-create no-deletion/no-upsert.
 		}
 
-		$out = $this->apply_typed_live_deletes( $object_id, $recurring_ids, $p10_state );
+		$out = $this->apply_typed_live_deletes( $object_id, $recurring_ids, $auto_create_state );
 		$ok = true; $has = false;
 		foreach ( $out as $row ) {
 			if ( in_array( $row[1], array( 'ok', 'committed_with_warning' ), true ) ) { $has = true; }
@@ -2652,7 +2655,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		} elseif ( array() === (array) $disc['marked_one_time_ids'] ) {
 			$lid = $this->insert_one_time_level( $object_id );
 			if ( $lid && $this->append_current_pmpro_level_meta( $object_id, $lid ) ) {
-				$evidence = $this->write_p10_new_insert_evidence( $object_id, $lid, $post_type );
+				$evidence = $this->link_new_one_time_level( $object_id, $lid, $post_type );
 				if ( true !== $evidence ) {
 					return;
 				}
