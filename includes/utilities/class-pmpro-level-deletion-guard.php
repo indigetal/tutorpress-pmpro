@@ -7,21 +7,28 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class PMPro_Level_Deletion_Guard {
 	public static function membership_status_blocks_deletion( $status ) {
-		if ( ! is_string( $status ) || '' === $status ) {
-			return true;
-		}
-		return ! in_array( $status, array( 'admin_cancelled', 'cancelled', 'changed', 'admin_changed', 'expired', 'inactive' ), true );
+		return 'active' === $status;
 	}
 
-	public static function order_status_blocks_deletion( $status ) {
-		if ( ! is_string( $status ) || '' === $status ) {
+	public static function order_status_blocks_deletion( $status, $timestamp = null ) {
+		if ( in_array( $status, array( 'pending', 'review' ), true ) ) {
 			return true;
 		}
-		return ! in_array( $status, array( 'success', 'refunded', 'error', 'voided', 'cancelled' ), true );
+		if ( 'token' !== $status ) {
+			return false;
+		}
+		if ( ! is_string( $timestamp ) || '' === $timestamp || '0000-00-00 00:00:00' === $timestamp ) {
+			return true;
+		}
+		$ts = strtotime( $timestamp . ' UTC' );
+		if ( false === $ts || $ts <= 0 ) {
+			return true;
+		}
+		return ( time() - $ts ) < ( 7 * DAY_IN_SECONDS );
 	}
 
 	public static function subscription_row_blocks_deletion( $status = null ) {
-		return true;
+		return 'active' === $status;
 	}
 
 	public static function membership_inventory( $level_id ) {
@@ -68,14 +75,16 @@ class PMPro_Level_Deletion_Guard {
 		if ( false === $total || null === $total || '' !== $wpdb->last_error ) {
 			return array( 'complete' => false, 'protected' => true, 'total' => 0, 'residual' => $residual );
 		}
-		$statuses = $wpdb->get_col( $wpdb->prepare( "SELECT `status` FROM `{$table}` WHERE `membership_id` = %d", $level_id ) );
-		if ( false === $statuses || ! is_array( $statuses ) || '' !== $wpdb->last_error || (int) $total !== count( $statuses ) ) {
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT `status`, `timestamp` FROM `{$table}` WHERE `membership_id` = %d", $level_id ) );
+		if ( ! is_array( $rows ) || '' !== $wpdb->last_error || (int) $total !== count( $rows ) ) {
 			return array( 'complete' => false, 'protected' => true, 'total' => 0, 'residual' => $residual );
 		}
 		$protected = 0;
 		$terminal  = 0;
-		foreach ( $statuses as $status ) {
-			if ( self::order_status_blocks_deletion( is_string( $status ) ? $status : '' ) ) {
+		foreach ( $rows as $row ) {
+			$status = ( is_object( $row ) && is_string( $row->status ) ) ? $row->status : '';
+			$stamp  = ( is_object( $row ) && isset( $row->timestamp ) ) ? $row->timestamp : null;
+			if ( self::order_status_blocks_deletion( $status, $stamp ) ) {
 				$protected++;
 			} else {
 				$terminal++;

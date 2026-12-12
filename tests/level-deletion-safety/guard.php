@@ -6,15 +6,45 @@ try {
 	tutorpress_pmpro_lds_require_local_site();
 	$g = '\\TUTORPRESS_PMPRO\\PMPro_Level_Deletion_Guard';
 	$cases = array(
-		array( 'm', 'admin_cancelled', false ), array( 'm', 'cancelled', false ), array( 'm', 'changed', false ), array( 'm', 'admin_changed', false ), array( 'm', 'expired', false ), array( 'm', 'inactive', false ),
-		array( 'm', 'active', true ), array( 'm', '', true ), array( 'm', 'unknown', true ),
-		array( 'o', 'token', true ), array( 'o', 'pending', true ), array( 'o', 'review', true ), array( 'o', '', true ), array( 'o', 'unknown', true ),
-		array( 'o', 'success', false ), array( 'o', 'refunded', false ), array( 'o', 'error', false ), array( 'o', 'voided', false ), array( 'o', 'cancelled', false ),
-		array( 's', 'cancelled', true ), array( 's', 'active', true ), array( 's', '', true ),
+		array( 'm', 'admin_cancelled', false ),
+		array( 'm', 'cancelled', false ),
+		array( 'm', 'changed', false ),
+		array( 'm', 'admin_changed', false ),
+		array( 'm', 'expired', false ),
+		array( 'm', 'inactive', false ),
+		array( 'm', 'active', true ),
+		array( 'm', '', false ),
+		array( 'm', 'unknown', false ),
+		array( 'o', 'token', true, null, 'token-missing' ),
+		array( 'o', 'token', true, '0000-00-00 00:00:00', 'token-zero' ),
+		array( 'o', 'token', true, 'not-a-date', 'token-bad' ),
+		array( 'o', 'token', true, gmdate( 'Y-m-d H:i:s', time() ), 'token-recent' ),
+		array( 'o', 'token', false, gmdate( 'Y-m-d H:i:s', time() - ( 8 * DAY_IN_SECONDS ) ), 'token-old' ),
+		array( 'o', 'pending', true ),
+		array( 'o', 'review', true ),
+		array( 'o', '', false ),
+		array( 'o', 'unknown', false ),
+		array( 'o', 'success', false ),
+		array( 'o', 'refunded', false ),
+		array( 'o', 'error', false ),
+		array( 'o', 'voided', false ),
+		array( 'o', 'cancelled', false ),
+		array( 's', 'cancelled', false ),
+		array( 's', 'active', true ),
+		array( 's', '', false ),
+		array( 's', 'paused', false ),
 	);
 	foreach ( $cases as $c ) {
-		$got = 'm' === $c[0] ? $g::membership_status_blocks_deletion( $c[1] ) : ( 'o' === $c[0] ? $g::order_status_blocks_deletion( $c[1] ) : $g::subscription_row_blocks_deletion( $c[1] ) );
-		tutorpress_pmpro_lds_assert( $got === $c[2], $c[0] . ':' . (string) $c[1] );
+		$stamp = array_key_exists( 3, $c ) ? $c[3] : null;
+		if ( 'm' === $c[0] ) {
+			$got = $g::membership_status_blocks_deletion( $c[1] );
+		} elseif ( 'o' === $c[0] ) {
+			$got = $g::order_status_blocks_deletion( $c[1], $stamp );
+		} else {
+			$got = $g::subscription_row_blocks_deletion( $c[1] );
+		}
+		$label = isset( $c[4] ) ? $c[4] : $c[0] . ':' . (string) $c[1];
+		tutorpress_pmpro_lds_assert( $got === $c[2], $label );
 	}
 	tutorpress_pmpro_lds_pass( 'status policy' );
 	global $wpdb;
