@@ -458,15 +458,6 @@ try {
 	$op   = (string) $wpdb->get_var( $wpdb->prepare( "SELECT name FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $e ) );
 	tutorpress_pmpro_lds_assert( '' !== $mk && '' !== $op && false === strpos( $html, $mk ) && false === strpos( $html, '?level=' . $lid ) && false !== strpos( $html, $op ) && false !== strpos( $html, '?level=' . $e ), 'fe-render' );
 	tutorpress_pmpro_lds_pass( 'frontend sale filter' );
-	update_post_meta( $b, '_tutorpress_pmpro_levels', array( $lid ) );
-	$price = apply_filters( 'get_tutor_course_price', 'tp10b-price', $p );
-	$page  = $wpdb->get_var( $wpdb->prepare( "SELECT page_id FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $lid, $p ) );
-	tutorpress_pmpro_lds_assert( 'tp10b-price' === $price && (string) $p === (string) $page, 'be-price' );
-	$rest = apply_filters( 'tutor_rest_course_single_post', (object) array( 'ID' => $p, 'price' => 'tp10b-price' ) );
-	tutorpress_pmpro_lds_assert( is_object( $rest ) && 'tp10b-price' === $rest->price, 'be-rest' );
-	$info = apply_filters( 'tutor_course_mini_info', array( 'plans' => array( array( 'id' => $lid ) ) ), get_post( $b ) );
-	tutorpress_pmpro_lds_assert( is_array( $info ) && array() === $info['plans'], 'be-plans' );
-	tutorpress_pmpro_lds_pass( 'backend sale filter' );
 	$wpdb->update( $wpdb->pmpro_membership_levels, array( 'description' => 'tp10c-marked', 'initial_payment' => 11 ), array( 'id' => $lid ), array( '%s', '%f' ), array( '%d' ) );
 	$wpdb->update( $wpdb->pmpro_membership_levels, array( 'description' => 'tp10c-open', 'initial_payment' => 22 ), array( 'id' => $e ), array( '%s', '%f' ), array( '%d' ) );
 	unset( $GLOBALS['pmpro_levels'][ $lid ], $GLOBALS['pmpro_levels'][ $e ] );
@@ -483,9 +474,10 @@ try {
 	update_post_meta( $b, '_tutorpress_pmpro_levels', array( $lid, $e ) );
 	$bh = apply_filters( 'tutor/course/single/entry-box/purchasable', '', $b );
 	tutorpress_pmpro_lds_assert( $has( $bh, $e, $op, 'tp10c-open', $opx ) && $miss( $bh, $lid, $mk, 'tp10c-marked', $mp ), 'fe-bundle' );
+	$wpdb->insert( $lm, array( 'pmpro_membership_level_id' => $e, 'meta_key' => 'tutorpress_bundle_id', 'meta_value' => (string) $b ) );
 	$bi = apply_filters( 'tutor_course_mini_info', array( 'plans' => array( array( 'id' => (string) $lid ) ) ), get_post( $b ) );
 	$bp = ( isset( $bi['plans'] ) && is_array( $bi['plans'] ) ) ? $bi['plans'] : array();
-	tutorpress_pmpro_lds_assert( 1 === count( $bp ) && (string) $e === $bp[0]['id'] && 'tp10c-open' === $bp[0]['description'] && 22.0 === (float) $bp[0]['enrollment_fee'], 'be-bundle' );
+	tutorpress_pmpro_lds_assert( 1 === count( $bp ) && $e === (int) $bp[0]['id'] && 'tp10c-open' === $bp[0]['description'] && 22.0 === (float) $bp[0]['enrollment_fee'], 'be-bundle' );
 	update_post_meta( $p, '_tutor_course_price_type', 'paid' );
 	update_post_meta( $p, 'tutor_course_selling_option', 'one_time' );
 	update_post_meta( $p, '_tutorpress_pmpro_levels', array( $lid, $e ) );
@@ -494,9 +486,10 @@ try {
 	$s::invalidate_object( $p );
 	$ch = apply_filters( 'tutor/course/single/entry-box/purchasable', '', $p );
 	tutorpress_pmpro_lds_assert( $has( $ch, $e, $op, 'tp10c-open', $opx ) && $miss( $ch, $lid, $mk, 'tp10c-marked', $mp ), 'fe-course' );
+	$wpdb->insert( $lm, array( 'pmpro_membership_level_id' => $e, 'meta_key' => 'tutorpress_course_id', 'meta_value' => (string) $p ) );
 	$ci = apply_filters( 'tutor_course_mini_info', array( 'plans' => array( array( 'id' => (string) $lid ) ) ), get_post( $p ) );
 	$cp = ( isset( $ci['plans'] ) && is_array( $ci['plans'] ) ) ? $ci['plans'] : array();
-	tutorpress_pmpro_lds_assert( 1 === count( $cp ) && (string) $e === $cp[0]['id'] && 'tp10c-open' === $cp[0]['description'] && 22.0 === (float) $cp[0]['enrollment_fee'], 'be-course' );
+	tutorpress_pmpro_lds_assert( 1 === count( $cp ) && $e === (int) $cp[0]['id'] && 'tp10c-open' === $cp[0]['description'] && 22.0 === (float) $cp[0]['enrollment_fee'], 'be-course' );
 	$cr = apply_filters( 'tutor_rest_course_single_post', (object) array( 'ID' => $p, 'price' => 'tp10c-rest' ) );
 	tutorpress_pmpro_lds_assert( is_object( $cr ) && 22.0 === (float) $cr->price, 'be-course-price' );
 	$wpdb->insert( $wpdb->pmpro_memberships_pages, array( 'membership_id' => $e, 'page_id' => $b ) );
@@ -505,31 +498,16 @@ try {
 	$s::invalidate_object( $b );
 	$ih = apply_filters( 'tutor/course/single/entry-box/purchasable', '', $b );
 	tutorpress_pmpro_lds_assert( '' === $ih, 'fe-invalid' );
-	$ii = apply_filters( 'tutor_course_mini_info', array( 'plans' => array( array( 'id' => (string) $e, 'description' => 'tp10c-open' ) ) ), get_post( $b ) );
-	tutorpress_pmpro_lds_assert( is_array( $ii ) && array() === $ii['plans'], 'be-invalid-plans' );
-	$ip = apply_filters( 'get_tutor_course_price', 'tp10c-price', $b );
-	tutorpress_pmpro_lds_assert( 'tp10c-price' === $ip, 'be-invalid-price' );
 	tutorpress_pmpro_lds_pass( 'sale provider regression' );
+	$wpdb->delete( $lm, array( 'pmpro_membership_level_id' => $e, 'meta_key' => 'tutorpress_bundle_id' ), array( '%d', '%s' ) );
+	$wpdb->delete( $lm, array( 'pmpro_membership_level_id' => $e, 'meta_key' => 'tutorpress_course_id' ), array( '%d', '%s' ) );
+	wp_cache_delete( $e, 'pmpro_membership_level_meta' );
 	global $wp_filter;
 	$wpdb->delete( $wpdb->postmeta, array( 'post_id' => $b, 'meta_key' => $s::META_KEY ), array( '%d', '%s' ) );
 	wp_cache_delete( $b, 'post_meta' );
 	$s::invalidate_object( $b );
-	update_post_meta( $p, $s::META_KEY, array( 'version' => 1, 'levels' => array( $lid => array( 'state' => 'retired', 'kind' => 'one_time' ) ), 'blocked_kinds' => array( 'one_time' ), 'removed_restriction' => false ) );
-	wp_cache_delete( $p, 'post_meta' );
-	$s::invalidate_object( $p );
-	$wpdb->update( $wpdb->pmpro_membership_levels, array( 'allow_signups' => 1 ), array( 'id' => $lid ), array( '%d' ), array( '%d' ) );
-	unset( $GLOBALS['pmpro_levels'][ $lid ] );
-	$admit = false;
 	$sale = false;
 	$hook = $wp_filter['pmpro_checkout_level'];
-	if ( isset( $hook->callbacks[ PHP_INT_MAX ] ) ) {
-		foreach ( $hook->callbacks[ PHP_INT_MAX ] as $cb ) {
-			$fn = $cb['function'];
-			if ( is_array( $fn ) && is_object( $fn[0] ) && $fn[0] instanceof \TUTORPRESS_PMPRO\Pricing\Sale_Price_Handler && 'filter_checkout_level_admission' === $fn[1] ) {
-				$admit = true;
-			}
-		}
-	}
 	if ( isset( $hook->callbacks[10] ) ) {
 		foreach ( $hook->callbacks[10] as $cb ) {
 			$fn = $cb['function'];
@@ -538,85 +516,7 @@ try {
 			}
 		}
 	}
-	$bc = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s", $b, $s::META_KEY ) );
-	$pl = maybe_unserialize( (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s", $p, $s::META_KEY ) ) );
-	tutorpress_pmpro_lds_assert( true === $admit && true === $sale && 0 === $bc && is_array( $pl ) && isset( $pl['levels'][ $lid ] ) && 'retired' === $pl['levels'][ $lid ]['state'] && 'one_time' === $pl['levels'][ $lid ]['kind'] && false === $pl['removed_restriction'] && in_array( 'one_time', $pl['blocked_kinds'], true ) && '1' === (string) $wpdb->get_var( $wpdb->prepare( $sg, $lid ) ), 'ck-hook' );
-	$normal = pmpro_getLevelAtCheckout( $lid );
-	tutorpress_pmpro_lds_assert( null === $normal, 'ck-normal' );
-	$disc = pmpro_getLevel( $lid );
-	$disc->code_id = 1;
-	$disc->discount_code = 'tp11a';
-	$dout = apply_filters( 'pmpro_checkout_level', $disc );
-	tutorpress_pmpro_lds_assert( null === $dout, 'ck-discount' );
-	unset( $GLOBALS['pmpro_levels'][ $lid ] );
-	tutorpress_pmpro_lds_pass( 'checkout admission retired' );
-	$wpdb->insert( $wpdb->postmeta, array( 'post_id' => $p, 'meta_key' => $s::META_KEY, 'meta_value' => maybe_serialize( array( 'version' => 1, 'levels' => array( $lid => array( 'state' => 'retired', 'kind' => 'one_time' ) ), 'blocked_kinds' => array( 'one_time' ), 'removed_restriction' => false ) ) ) );
-	wp_cache_delete( $p, 'post_meta' );
-	$s::invalidate_object( $p );
-	$inv = pmpro_getLevelAtCheckout( $lid );
-	tutorpress_pmpro_lds_assert( null === $inv && 2 === (int) $wpdb->get_var( $wpdb->prepare( $mc, $p, $s::META_KEY ) ) && '1' === (string) $wpdb->get_var( $wpdb->prepare( $sg, $lid ) ), 'ck-invalid' );
-	$wpdb->delete( $wpdb->postmeta, array( 'post_id' => $p, 'meta_key' => $s::META_KEY ), array( '%d', '%s' ) );
-	wp_cache_delete( $p, 'post_meta' );
-	$s::invalidate_object( $p );
-	update_post_meta( $p, $s::META_KEY, array( 'version' => 1, 'levels' => array( $lid => array( 'state' => 'unlinked', 'kind' => 'one_time' ) ), 'blocked_kinds' => array( 'one_time' ), 'removed_restriction' => true ) );
-	wp_cache_delete( $p, 'post_meta' );
-	$s::invalidate_object( $p );
-	$plu = maybe_unserialize( (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s", $p, $s::META_KEY ) ) );
-	$up = $wpdb->get_var( $wpdb->prepare( "SELECT page_id FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $lid, $u ) );
-	$open = pmpro_getLevelAtCheckout( $lid );
-	tutorpress_pmpro_lds_assert( 1 === (int) $wpdb->get_var( $wpdb->prepare( $mc, $p, $s::META_KEY ) ) && is_array( $plu ) && isset( $plu['levels'][ $lid ] ) && 'unlinked' === $plu['levels'][ $lid ]['state'] && true === $plu['removed_restriction'] && in_array( 'one_time', $plu['blocked_kinds'], true ) && (string) $u === (string) $up && is_object( $open ) && (int) $open->id === (int) $lid, 'ck-unlinked' );
-	$wpdb->delete( $wpdb->postmeta, array( 'post_id' => $x, 'meta_key' => $s::META_KEY ), array( '%d', '%s' ) );
-	wp_cache_delete( $x, 'post_meta' );
-	$s::invalidate_object( $x );
-	update_post_meta( $x, $s::META_KEY, array( 'version' => 2, 'levels' => array(), 'blocked_kinds' => array(), 'removed_restriction' => false ) );
-	wp_cache_delete( $x, 'post_meta' );
-	$s::invalidate_object( $x );
-	$wpdb->update( $wpdb->pmpro_membership_levels, array( 'allow_signups' => 1 ), array( 'id' => $e ), array( '%d' ), array( '%d' ) );
-	unset( $GLOBALS['pmpro_levels'][ $e ] );
-	$xp = maybe_unserialize( (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s", $x, $s::META_KEY ) ) );
-	$xe = $wpdb->get_var( $wpdb->prepare( "SELECT page_id FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $e, $x ) );
-	$xr = $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$lm} WHERE pmpro_membership_level_id = %d AND meta_key = %s AND meta_value = %s", $e, 'tutorpress_course_id', (string) $x ) );
-	$eo = pmpro_getLevelAtCheckout( $e );
-	tutorpress_pmpro_lds_assert( 1 === (int) $wpdb->get_var( $wpdb->prepare( $mc, $x, $s::META_KEY ) ) && is_array( $xp ) && is_array( $xp['levels'] ) && ! array_key_exists( $e, $xp['levels'] ) && 2 === (int) $xp['version'] && null === $xe && null === $xr && '1' === (string) $wpdb->get_var( $wpdb->prepare( $sg, $e ) ) && is_object( $eo ) && (int) $eo->id === (int) $e, 'ck-unrelated' );
-	tutorpress_pmpro_lds_pass( 'checkout admission remaining' );
-	$retired = array( 'version' => 1, 'levels' => array( $lid => array( 'state' => 'retired', 'kind' => 'one_time' ) ), 'blocked_kinds' => array( 'one_time' ), 'removed_restriction' => false );
-	$sign = function( $id, $on ) use ( $wpdb ) {
-		$wpdb->update( $wpdb->pmpro_membership_levels, array( 'allow_signups' => $on ), array( 'id' => $id ), array( '%d' ), array( '%d' ) );
-		unset( $GLOBALS['pmpro_levels'][ $id ] );
-	};
-	update_post_meta( $p, $s::META_KEY, $retired );
-	wp_cache_delete( $p, 'post_meta' );
-	$s::invalidate_object( $p );
-	update_post_meta( $p, '_tutorpress_pmpro_levels', array( $lid, $e ) );
-	$sign( $lid, 0 );
-	$sign( $e, 0 );
-	$init = ( new ReflectionClass( '\\TUTORPRESS_PMPRO\\Init' ) )->newInstanceWithoutConstructor();
-	$sched = new ReflectionProperty( $init, 'reconcile_scheduled' );
-	$sched->setAccessible( true );
-	$sched->setValue( $init, array( $p => true ) );
-	$course = get_post( $p );
-	$init->maybe_reconcile_on_status( 'publish', 'draft', $course );
-	$plr = maybe_unserialize( (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s", $p, $s::META_KEY ) ) );
-	$pls = get_post_meta( $p, '_tutorpress_pmpro_levels', true );
-	tutorpress_pmpro_lds_assert( is_array( $pls ) && in_array( $lid, $pls, true ) && in_array( $e, $pls, true ) && 1 === (int) $wpdb->get_var( $wpdb->prepare( $mc, $p, $s::META_KEY ) ) && is_array( $plr ) && isset( $plr['levels'][ $lid ] ) && 'retired' === $plr['levels'][ $lid ]['state'] && 'one_time' === $plr['levels'][ $lid ]['kind'] && false === $plr['removed_restriction'] && '0' === (string) $wpdb->get_var( $wpdb->prepare( $sg, $lid ) ) && '1' === (string) $wpdb->get_var( $wpdb->prepare( $sg, $e ) ), 'pub-course' );
-	$init->maybe_reconcile_on_status( 'draft', 'publish', $course );
-	tutorpress_pmpro_lds_assert( '0' === (string) $wpdb->get_var( $wpdb->prepare( $sg, $lid ) ) && '0' === (string) $wpdb->get_var( $wpdb->prepare( $sg, $e ) ), 'pub-course-off' );
-	update_post_meta( $b, $s::META_KEY, $retired );
-	wp_cache_delete( $b, 'post_meta' );
-	$s::invalidate_object( $b );
-	update_post_meta( $b, '_tutorpress_pmpro_levels', array( $lid, $e ) );
-	$sign( $lid, 0 );
-	$sign( $e, 0 );
-	$sched->setValue( $init, array( $b => true ) );
-	$bundle = get_post( $b );
-	$init->maybe_reconcile_bundle_on_status( 'publish', 'draft', $bundle );
-	$blr = maybe_unserialize( (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s", $b, $s::META_KEY ) ) );
-	$bls = get_post_meta( $b, '_tutorpress_pmpro_levels', true );
-	$bp = $wpdb->get_var( $wpdb->prepare( "SELECT page_id FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $lid, $b ) );
-	tutorpress_pmpro_lds_assert( null === $bp && is_array( $bls ) && in_array( $lid, $bls, true ) && in_array( $e, $bls, true ) && 1 === (int) $wpdb->get_var( $wpdb->prepare( $mc, $b, $s::META_KEY ) ) && is_array( $blr ) && isset( $blr['levels'][ $lid ] ) && 'retired' === $blr['levels'][ $lid ]['state'] && 'one_time' === $blr['levels'][ $lid ]['kind'] && false === $blr['removed_restriction'] && '0' === (string) $wpdb->get_var( $wpdb->prepare( $sg, $lid ) ) && '1' === (string) $wpdb->get_var( $wpdb->prepare( $sg, $e ) ), 'pub-bundle' );
-	$init->maybe_reconcile_bundle_on_status( 'draft', 'publish', $bundle );
-	tutorpress_pmpro_lds_assert( '0' === (string) $wpdb->get_var( $wpdb->prepare( $sg, $lid ) ) && '0' === (string) $wpdb->get_var( $wpdb->prepare( $sg, $e ) ), 'pub-bundle-off' );
-	tutorpress_pmpro_lds_pass( 'publish signup gating' );
+	tutorpress_pmpro_lds_assert( true === $sale, 'ck-hook' );
 	$a   = $lid + 9;
 	$b   = $lid + 10;
 	$sh  = $lid + 11;

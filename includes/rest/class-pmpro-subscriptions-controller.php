@@ -261,10 +261,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 		}
 
 		$plans = [];
-		$level_ids = $this->collect_subscription_level_ids( $course_id, 'tutorpress_course_id' );
-		if ( is_wp_error( $level_ids ) ) {
-			return $level_ids;
-		}
+		$level_ids = $this->order_owned_level_ids( $course_id, \TUTORPRESS_PMPRO\PMPro_Level_Resolver::resolve( $course_id )['owned'] );
 
 		$level_ids = $this->filter_visible_level_ids( $course_id, $level_ids );
 
@@ -353,10 +350,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 		}
 
 		$plans = [];
-		$level_ids = $this->collect_subscription_level_ids( $bundle_id, 'tutorpress_bundle_id' );
-		if ( is_wp_error( $level_ids ) ) {
-			return $level_ids;
-		}
+		$level_ids = $this->order_owned_level_ids( $bundle_id, \TUTORPRESS_PMPRO\PMPro_Level_Resolver::resolve( $bundle_id )['owned'] );
 
 		$level_ids = $this->filter_visible_level_ids( $bundle_id, $level_ids );
 
@@ -499,11 +493,9 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 			}
 		}
 
-		// Suppress signups for non-published posts; allow_signups toggled on publish (Step 4)
-		$post_status = get_post_status( (int) $object_id );
-		if ( 'publish' !== $post_status ) {
-			$db_level_data['allow_signups'] = 0;
-		}
+		$kind = ( 0.0 === (float) ( $db_level_data['billing_amount'] ?? 0 ) && 0 === (int) ( $db_level_data['cycle_number'] ?? 0 ) ) ? 'one_time' : 'recurring';
+		$rule = \TUTORPRESS_PMPRO\PMPro_Level_Sale_Rule::rule_value( (int) $object_id, $kind );
+		$db_level_data['allow_signups'] = $rule;
 
 		// Assign even when the values are integer 0 and the string '0'.
 		if ( is_array( $expiration ) ) {
@@ -536,6 +528,11 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 			return TutorPress_Subscription_Utils::format_error_response( __( 'Failed to determine new level ID.', 'tutorpress-pmpro' ), 'database_error', 500 );
 		}
 
+		if ( 0 === $rule ) {
+			$marker = ( 'publish' === get_post_status( (int) $object_id ) ) ? 'create' : 'unpublish';
+			\TUTORPRESS_PMPRO\PMPro_Level_Sale_Rule::set_marker( $level_id, $marker );
+		}
+
 		$this->save_subscription_delay( $level_id, $request );
 		$this->save_set_expiration_date( $level_id, $request );
 
@@ -550,13 +547,11 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 			// Set reverse lookup on PMPro level meta (use appropriate meta key based on post type)
 			if ( function_exists( 'update_pmpro_membership_level_meta' ) ) {
 				update_pmpro_membership_level_meta( $level_id, $object_info['meta_key'], $object_id );
-				update_pmpro_membership_level_meta( $level_id, 'tutorpress_managed', 1 );
 			} else {
 				// Fallback: try PMPro meta function names or generic postmeta on pmpro level table
 				try {
 					if ( function_exists( 'add_pmpro_membership_level_meta' ) ) {
 						add_pmpro_membership_level_meta( $level_id, $object_info['meta_key'], $object_id );
-						add_pmpro_membership_level_meta( $level_id, 'tutorpress_managed', 1 );
 					}
 				} catch ( Exception $e ) {
 					// ignore
@@ -678,13 +673,6 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 		}
 		if ( $request->has_param( 'description' ) ) {
 			$update_data['description'] = sanitize_textarea_field( $request->get_param( 'description' ) );
-		}
-		$removal_object_id = absint( $object_id );
-		if ( $removal_object_id > 0 ) {
-			$blocked = $this->block_marked_level_update( $removal_object_id, $plan_id );
-			if ( null !== $blocked ) {
-				return $blocked;
-			}
 		}
 		$recurring_limit = $this->validate_supplied_recurring_limit( $request );
 		if ( is_wp_error( $recurring_limit ) ) {
@@ -919,6 +907,11 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 		$data = (array) $level;
 		unset( $data['id'] );
 		$data['name'] = $data['name'] . ' (Copy)';
+		$billing = isset( $data['billing_amount'] ) ? (float) $data['billing_amount'] : 0.0;
+		$cycle   = isset( $data['cycle_number'] ) ? (int) $data['cycle_number'] : 0;
+		$kind    = ( 0.0 === $billing && 0 === $cycle ) ? 'one_time' : 'recurring';
+		$rule    = \TUTORPRESS_PMPRO\PMPro_Level_Sale_Rule::rule_value( (int) $object_id, $kind );
+		$data['allow_signups'] = $rule;
 
 		global $wpdb;
 		if ( function_exists( 'pmpro_insert_or_replace' ) ) {
@@ -936,6 +929,11 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 
 		if ( ! $new_id ) {
 			return TutorPress_Subscription_Utils::format_error_response( __( 'Failed to duplicate PMPro level.', 'tutorpress-pmpro' ), 'database_error', 500 );
+		}
+
+		if ( 0 === $rule ) {
+			$marker = ( 'publish' === get_post_status( (int) $object_id ) ) ? 'create' : 'unpublish';
+			\TUTORPRESS_PMPRO\PMPro_Level_Sale_Rule::set_marker( $new_id, $marker );
 		}
 
 		$this->copy_schedule_options( $plan_id, $new_id );
@@ -969,7 +967,6 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 					}
 				}
 				update_pmpro_membership_level_meta( $new_id, $object_info['meta_key'], $object_id );
-				update_pmpro_membership_level_meta( $new_id, 'tutorpress_managed', 1 );
 			}
 			// Ensure association exists
 			if ( class_exists( '\TUTORPRESS_PMPRO\PMPro_Association' ) ) {
@@ -1053,11 +1050,6 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 			return $ordered_ids;
 		}
 
-		$read = \TUTORPRESS_PMPRO\PMPro_Level_Removal_State::get_object_state( $object_id );
-		if ( 'ok' !== $read['result'] ) {
-			return TutorPress_Subscription_Utils::format_error_response( __( 'Failed to reorder subscription plans.', 'tutorpress-pmpro' ), $read['result'], 500 );
-		}
-
 		$stored = get_post_meta( $object_id, '_tutorpress_pmpro_levels', true );
 		if ( ! is_array( $stored ) ) {
 			$stored = array();
@@ -1096,95 +1088,59 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 	}
 
 	/**
-	 * Stored canonical IDs, then unique ascending reverse-only level IDs.
+	 * Saved plan order, then other owned ids ascending.
 	 *
-	 * @since 1.0.9
-	 *
-	 * @param int    $object_id   Course or bundle ID.
-	 * @param string $reverse_key Reverse ownership meta key.
-	 * @return int[]|WP_Error Candidate IDs, or a 500 database error.
-	 */
-	private function collect_subscription_level_ids( $object_id, $reverse_key ) {
-		global $wpdb;
-
-		$canonical = array();
-		$mapped    = get_post_meta( $object_id, '_tutorpress_pmpro_levels', true );
-		if ( is_array( $mapped ) && ! empty( $mapped ) ) {
-			foreach ( $mapped as $value ) {
-				$canonical[] = (int) $value;
-			}
-		}
-
-		$wpdb->last_error = '';
-		$rows             = $wpdb->get_col(
-			$wpdb->prepare(
-				"SELECT levels.id FROM {$wpdb->pmpro_membership_levels} AS levels INNER JOIN {$wpdb->pmpro_membership_levelmeta} AS levelmeta ON levelmeta.pmpro_membership_level_id = levels.id WHERE levelmeta.meta_key = %s AND levelmeta.meta_value = %s ORDER BY levels.id ASC",
-				$reverse_key,
-				(string) (int) $object_id
-			)
-		);
-		if ( '' !== $wpdb->last_error ) {
-			return TutorPress_Subscription_Utils::format_error_response( __( 'Failed to retrieve PMPro membership levels.', 'tutorpress-pmpro' ), 'database_error', 500 );
-		}
-
-		$seen         = array_fill_keys( $canonical, true );
-		$reverse_only = array();
-		foreach ( (array) $rows as $row_id ) {
-			$id = (int) $row_id;
-			if ( isset( $seen[ $id ] ) ) {
-				continue;
-			}
-			$seen[ $id ]    = true;
-			$reverse_only[] = $id;
-		}
-		sort( $reverse_only, SORT_NUMERIC );
-
-		return array_merge( $canonical, $reverse_only );
-	}
-
-	/**
-	 * Drop retired and unlinked level IDs from one object's plan list.
-	 *
-	 * A non-ok removal-state read exposes no object-specific plans.
-	 * An ok read with no marked IDs leaves the original list unchanged.
+	 * A repeat in the saved list stays. A saved id that is not owned is left out.
 	 *
 	 * @since 1.0.9
 	 *
 	 * @param int   $object_id Course or bundle ID.
-	 * @param array $level_ids Candidate level IDs.
-	 * @return array Visible level IDs.
+	 * @param int[] $owned     Owned level IDs.
+	 * @return int[]
 	 */
-	private function filter_visible_level_ids( $object_id, $level_ids ) {
-		$marked = \TUTORPRESS_PMPRO\PMPro_Level_Removal_State::get_marked( $object_id );
-		if ( 'ok' !== $marked['result'] ) {
-			return array();
+	private function order_owned_level_ids( $object_id, array $owned ) {
+		$is_owned = array_fill_keys( array_map( 'intval', $owned ), true );
+		$ordered  = array();
+		$stored   = get_post_meta( $object_id, '_tutorpress_pmpro_levels', true );
+		foreach ( is_array( $stored ) ? $stored : array() as $value ) {
+			$id = (int) $value;
+			if ( $id > 0 && isset( $is_owned[ $id ] ) ) {
+				$ordered[] = $id;
+			}
 		}
-		if ( empty( $marked['level_ids'] ) ) {
-			return $level_ids;
-		}
-		return array_values( array_diff( array_map( 'intval', (array) $level_ids ), array_map( 'intval', $marked['level_ids'] ) ) );
+		$rest = array_values( array_diff( array_keys( $is_owned ), $ordered ) );
+		sort( $rest, SORT_NUMERIC );
+		return array_merge( $ordered, $rest );
 	}
 
 	/**
-	 * Reject an update of a marked pair or an unreadable removal map.
-	 *
-	 * Call only for a positive object ID. An ok read with a null pair proceeds.
+	 * On publish, keep allow_signups 1. Otherwise return every id. A query error reads as no rows.
 	 *
 	 * @since 1.0.9
-	 *
-	 * @param int $object_id Course or bundle ID.
-	 * @param int $level_id  PMPro level ID.
-	 * @return WP_Error|null Error response, or null when the update may proceed.
+	 * @param int   $object_id Course or bundle ID.
+	 * @param array $level_ids Candidate ids. Order and repeats stay.
+	 * @return int[]
 	 */
-	private function block_marked_level_update( $object_id, $level_id ) {
-		$read = \TUTORPRESS_PMPRO\PMPro_Level_Removal_State::get_pair( $object_id, $level_id );
-		if ( 'ok' !== $read['result'] ) {
-			return TutorPress_Subscription_Utils::format_error_response( __( 'Failed to update PMPro level.', 'tutorpress-pmpro' ), $read['result'], 500 );
+	private function filter_visible_level_ids( $object_id, $level_ids ) {
+		$ids = array_values( array_filter( array_map( 'intval', (array) $level_ids ) ) );
+		if ( 'publish' !== get_post_status( (int) $object_id ) || array() === $ids ) {
+			return $ids;
 		}
-		if ( is_array( $read['pair'] ) && in_array( $read['pair']['state'], array( \TUTORPRESS_PMPRO\PMPro_Level_Removal_State::STATE_RETIRED, \TUTORPRESS_PMPRO\PMPro_Level_Removal_State::STATE_UNLINKED ), true ) ) {
-			return TutorPress_Subscription_Utils::format_error_response( __( 'Failed to update PMPro level.', 'tutorpress-pmpro' ), 'conflict', 409 );
+		global $wpdb;
+		$in   = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT id, allow_signups FROM {$wpdb->pmpro_membership_levels} WHERE id IN ($in)", ...$ids ), ARRAY_A );
+		if ( '' !== $wpdb->last_error || ! is_array( $rows ) ) {
+			return array();
 		}
-		return null;
+		$open = array();
+		foreach ( $rows as $row ) {
+			if ( is_array( $row ) && 1 === (int) ( $row['allow_signups'] ?? 0 ) ) {
+				$open[ (int) $row['id'] ] = true;
+			}
+		}
+		return array_values( array_filter( $ids, static function ( $id ) use ( $open ) {
+			return isset( $open[ $id ] );
+		} ) );
 	}
 
 	/**

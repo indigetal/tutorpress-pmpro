@@ -139,6 +139,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		// PMPro admin direct-delete cleanup
 		add_action( 'pmpro_delete_membership_level', array( $this, 'cleanup_deleted_pmpro_level_meta' ), 10, 1 );
+
+		add_action( 'admin_init', array( Upgrade::class, 'maybe_upgrade' ) );
+		if ( defined( 'WP_CLI' ) ) {
+			add_action( 'init', array( Upgrade::class, 'maybe_upgrade' ) );
+		}
 	}
 
 	public function notice_tutor_missing() {
@@ -164,6 +169,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 		require_once $this->path . 'includes/utilities/class-pmpro-level-deletion-coordinator.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-removal-state.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-removal-coordinator.php';
+		require_once $this->path . 'includes/utilities/class-pmpro-level-resolver.php';
+		require_once $this->path . 'includes/utilities/class-pmpro-level-sale-rule.php';
+		require_once $this->path . 'includes/class-upgrade.php';
 		$this->paid_memberships_pro = new PaidMembershipsPro();
 
 
@@ -729,75 +737,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 	}
 
 	/**
-	 * Toggle allow_signups for all PMPro levels associated with a post.
-	 *
-	 * Discovers levels via pmpro_memberships_pages associations and
-	 * _tutorpress_pmpro_levels post meta (same pattern as delete handler).
-	 *
-	 * @param int $post_id  The course or bundle post ID.
-	 * @param int $value    1 to enable signups, 0 to disable.
-	 * @return void
-	 */
-	private function toggle_allow_signups( $post_id, $value ) {
-		global $wpdb;
-
-		$post_id   = (int) $post_id;
-		$value     = (int) $value;
-		$post_type = get_post_type( $post_id );
-
-		// Discover all PMPro level IDs associated with this post
-		$level_ids = array();
-		if ( isset( $wpdb->pmpro_memberships_pages ) ) {
-			$level_ids = $wpdb->get_col( $wpdb->prepare(
-				"SELECT membership_id FROM {$wpdb->pmpro_memberships_pages} WHERE page_id = %d",
-				$post_id
-			) );
-		}
-		$meta_ids = get_post_meta( $post_id, '_tutorpress_pmpro_levels', true );
-		if ( is_array( $meta_ids ) ) {
-			$level_ids = array_merge( $level_ids, $meta_ids );
-		}
-		// Reverse meta lookup: check level meta for tutorpress_course_id or tutorpress_bundle_id
-		if ( isset( $wpdb->pmpro_membership_levelmeta ) ) {
-			$meta_key = ( 'course-bundle' === $post_type ) ? 'tutorpress_bundle_id' : 'tutorpress_course_id';
-			$reverse_ids = $wpdb->get_col( $wpdb->prepare(
-				"SELECT pmpro_membership_level_id FROM {$wpdb->pmpro_membership_levelmeta} WHERE meta_key = %s AND meta_value = %s",
-				$meta_key,
-				(string) $post_id
-			) );
-			if ( ! empty( $reverse_ids ) ) {
-				$level_ids = array_merge( $level_ids, $reverse_ids );
-			}
-		}
-		$level_ids = array_values( array_unique( array_map( 'intval', (array) $level_ids ) ) );
-
-		if ( empty( $level_ids ) ) {
-			return;
-		}
-
-		// Update allow_signups for each level
-		if ( isset( $wpdb->pmpro_membership_levels ) ) {
-			foreach ( $level_ids as $lid ) {
-				if ( 1 === $value ) {
-					$removal = PMPro_Level_Removal_State::get_pair( $post_id, $lid );
-					if ( 'ok' === $removal['result'] && is_array( $removal['pair'] ) && PMPro_Level_Removal_State::STATE_RETIRED === $removal['pair']['state'] ) {
-						continue;
-					}
-				}
-				$wpdb->update(
-					$wpdb->pmpro_membership_levels,
-					array( 'allow_signups' => $value ),
-					array( 'id' => $lid ),
-					array( '%d' ),
-					array( '%d' )
-				);
-			}
-		}
-
-		$this->log( '[TP-PMPRO] toggle_allow_signups: post=' . $post_id . ' value=' . $value . ' levels=' . implode( ',', $level_ids ) );
-	}
-
-	/**
 	 * Status transition entrypoint (scaffold w/ logs).
 	 *
 	 * @param string  $new_status
@@ -810,8 +749,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			return;
 		}
 		if ( 'publish' === $new_status && 'publish' !== $old_status ) {
-			// Enable signups for all associated levels
-			$this->toggle_allow_signups( $post->ID, 1 );
+			PMPro_Level_Sale_Rule::on_publish( (int) $post->ID );
 
 			// Schedule reconciliation on shutdown (prevent duplicates with tracking array)
 			if ( ! isset( $this->reconcile_scheduled[ $post->ID ] ) ) {
@@ -822,8 +760,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 				}, 999 );
 			}
 		} elseif ( 'publish' === $old_status && 'publish' !== $new_status ) {
-			// Unpublished: disable signups for all associated levels
-			$this->toggle_allow_signups( $post->ID, 0 );
+			PMPro_Level_Sale_Rule::on_unpublish( (int) $post->ID );
 		}
 	}
 
@@ -938,8 +875,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			return;
 		}
 		if ( 'publish' === $new_status && 'publish' !== $old_status ) {
-			// Enable signups for all associated levels
-			$this->toggle_allow_signups( $post->ID, 1 );
+			PMPro_Level_Sale_Rule::on_publish( (int) $post->ID );
 
 			// Skip reconciliation if this is a REST request (REST hook will handle it)
 			if ( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
@@ -953,8 +889,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 				}, 999 );
 			}
 		} elseif ( 'publish' === $old_status && 'publish' !== $new_status ) {
-			// Unpublished: disable signups for all associated levels
-			$this->toggle_allow_signups( $post->ID, 0 );
+			PMPro_Level_Sale_Rule::on_unpublish( (int) $post->ID );
 		}
 	}
 
@@ -1379,11 +1314,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 		$this->clean_up_stale_level_ids( $course_id, $state );
 		} finally {
-			// Safety net: ensure levels for non-published courses have signups disabled.
-			// Branch handlers (one_time, both/all) may auto-create levels with allow_signups=1 (MySQL default).
-			if ( 'publish' !== get_post_status( $course_id ) ) {
-				$this->toggle_allow_signups( $course_id, 0 );
-			}
 			// Always cleanup lock, even if exception or early return
 			delete_transient( $lock_key );
 		}
@@ -1454,10 +1384,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 		$this->clean_up_stale_level_ids( $bundle_id, $state );
 		} finally {
-			// Safety net: ensure levels for non-published bundles have signups disabled.
-			if ( 'publish' !== get_post_status( $bundle_id ) ) {
-				$this->toggle_allow_signups( $bundle_id, 0 );
-			}
 			// No-op runs release the lock so a follow-up save can reconcile; real work keeps the lock for TTL.
 			if ( ! $did_work ) {
 				delete_transient( $lock_key );
@@ -1644,8 +1570,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 */
 	private function insert_one_time_level( $oid ) {
 		global $wpdb; $oid = (int) $oid; if ( $oid <= 0 || ! isset( $wpdb->pmpro_membership_levels ) ) { return 0; }
-		$ok = $wpdb->insert( $wpdb->pmpro_membership_levels, array( 'name' => get_the_title( $oid ) . ' (One-time)', 'description' => (string) get_post_field( 'post_excerpt', $oid ), 'initial_payment' => 0, 'billing_amount' => 0, 'cycle_number' => 0, 'cycle_period' => '', 'billing_limit' => 0, 'trial_limit' => 0, 'trial_amount' => 0.0 ), array( '%s', '%s', '%f', '%f', '%d', '%s', '%d', '%d', '%f' ) );
-		$id = (int) $wpdb->insert_id; return ( false !== $ok && $id > 0 ) ? $id : 0;
+		$signups = ( 'publish' === get_post_status( $oid ) ) ? 1 : 0;
+		$ok = $wpdb->insert( $wpdb->pmpro_membership_levels, array( 'name' => get_the_title( $oid ) . ' (One-time)', 'description' => (string) get_post_field( 'post_excerpt', $oid ), 'initial_payment' => 0, 'billing_amount' => 0, 'cycle_number' => 0, 'cycle_period' => '', 'billing_limit' => 0, 'trial_limit' => 0, 'trial_amount' => 0.0, 'allow_signups' => $signups ), array( '%s', '%s', '%f', '%f', '%d', '%s', '%d', '%d', '%f', '%d' ) );
+		$id = ( false !== $ok ) ? (int) $wpdb->insert_id : 0; if ( $id <= 0 ) { return 0; }
+		if ( 0 === $signups ) { PMPro_Level_Sale_Rule::set_marker( $id, 'unpublish' ); }
+		return $id;
 	}
 
 	/**
@@ -1668,20 +1597,20 @@ if ( ! defined( 'ABSPATH' ) ) {
 	/**
 	 * Write TutorPress ownership markers on a one-time level.
 	 *
-	 * Sets `tutorpress_managed=1` and the type reverse key (`tutorpress_course_id`
+	 * Sets the type reverse key (`tutorpress_course_id`
 	 * or `tutorpress_bundle_id`). Does not create page rows, group mappings, or
 	 * postmeta, and does not repair other reverse keys.
 	 *
 	 * @param int    $oid Course or bundle post ID.
 	 * @param int    $lid PMPro level ID.
 	 * @param string $pt  Post type (`courses` or `course-bundle`).
-	 * @return bool True only when both keys read back as written.
+	 * @return bool True only when the reverse key reads back as written.
 	 */
 	private function write_one_time_ownership_markers( $oid, $lid, $pt = 'courses' ) {
 		$oid = (int) $oid; $lid = (int) $lid; if ( $oid <= 0 || $lid <= 0 || ! function_exists( 'update_pmpro_membership_level_meta' ) || ! function_exists( 'get_pmpro_membership_level_meta' ) ) { return false; }
 		$key = ( 'course-bundle' === $pt ) ? 'tutorpress_bundle_id' : 'tutorpress_course_id';
-		update_pmpro_membership_level_meta( $lid, $key, $oid ); update_pmpro_membership_level_meta( $lid, 'tutorpress_managed', 1 );
-		return (string) $oid === (string) get_pmpro_membership_level_meta( $lid, $key, true ) && '1' === (string) get_pmpro_membership_level_meta( $lid, 'tutorpress_managed', true );
+		update_pmpro_membership_level_meta( $lid, $key, $oid );
+		return (string) $oid === (string) get_pmpro_membership_level_meta( $lid, $key, true );
 	}
 
 	/**
@@ -1689,7 +1618,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 *
 	 * Writes `initial_payment` plus regular/sale levelmeta. Courses only; missing
 	 * PMPro meta APIs or a non-course post type return false. Does not write
-	 * reverse ownership or `tutorpress_managed` (those belong on the marker helper).
+	 * reverse ownership (that belongs on the marker helper).
 	 *
 	 * @param int   $oid   Course post ID.
 	 * @param int   $lid   PMPro level ID.
@@ -2033,6 +1962,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			
 			if ( $regular_price > 0 ) {
 				global $wpdb;
+				$signups = ( 'publish' === get_post_status( $course_id ) ) ? 1 : 0;
 				$insert_data = array(
 					'name'            => get_the_title( $course_id ) . ' (One-time)',
 					'description'     => get_post_field( 'post_excerpt', $course_id ) ?: '',
@@ -2043,15 +1973,18 @@ if ( ! defined( 'ABSPATH' ) ) {
 					'billing_limit'   => 0,
 					'trial_limit'     => 0,
 					'trial_amount'    => 0.0,
+					'allow_signups'   => $signups,
 				);
 				$wpdb->insert( $wpdb->pmpro_membership_levels, $insert_data );
 				$level_id = (int) $wpdb->insert_id;
 				
 				if ( $level_id > 0 ) {
+					if ( 0 === $signups ) {
+						PMPro_Level_Sale_Rule::set_marker( $level_id, 'unpublish' );
+					}
 					// Set reverse ownership meta
 					if ( function_exists( 'update_pmpro_membership_level_meta' ) ) {
 						update_pmpro_membership_level_meta( $level_id, $meta_key, $course_id );
-						update_pmpro_membership_level_meta( $level_id, 'tutorpress_managed', 1 );
 					}
 					// Ensure association
 					if ( ! class_exists( '\\TUTORPRESS_PMPRO\\PMPro_Association' ) ) {

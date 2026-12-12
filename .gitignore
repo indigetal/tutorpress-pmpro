@@ -5,3 +5,5 @@
 memory-bank/
 references/
 .cursor/
+.claude/
+.vscode/

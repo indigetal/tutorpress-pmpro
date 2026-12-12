@@ -291,8 +291,18 @@ class Backend_Pricing {
 			return $info;
 		}
 
-		// Get PMPro pricing for this course/bundle
-		$pmpro_prices = $this->get_pmpro_backend_pricing( $object_id );
+		// One owned list for the price and the plans. Saved order, then other ids ascending.
+		$level_ids = $this->get_level_ids_for_object( $object_id, 'course-bundle' === get_post_type( $object_id ) );
+		$is_owned  = array_fill_keys( array_map( 'intval', $level_ids ), true );
+		$ordered   = array();
+		foreach ( is_array( $stored = get_post_meta( $object_id, '_tutorpress_pmpro_levels', true ) ) ? $stored : array() as $value ) {
+			$id = (int) $value;
+			if ( $id > 0 && isset( $is_owned[ $id ] ) ) { $ordered[] = $id; }
+		}
+		$rest         = array_values( array_diff( array_keys( $is_owned ), $ordered ) );
+		sort( $rest, SORT_NUMERIC );
+		$level_ids    = array_merge( $ordered, $rest );
+		$pmpro_prices = $this->get_pmpro_backend_pricing( $object_id, $level_ids );
 
 		if ( $pmpro_prices ) {
 			// Inject regular price (what the backend displays as "price")
@@ -304,28 +314,7 @@ class Backend_Pricing {
 
 		// Plans for Tutor manual enrollment UI (same shape as native + map_pmpro_to_ui).
 		if ( function_exists( 'pmpro_getLevel' ) ) {
-			$level_ids = array();
-			$mapped    = get_post_meta( $object_id, '_tutorpress_pmpro_levels', true );
-			if ( ! empty( $mapped ) && is_array( $mapped ) ) {
-				foreach ( $mapped as $k => $v ) {
-					$level_ids[] = (int) $v;
-				}
-			} elseif ( function_exists( 'pmpro_getAllLevels' ) ) {
-				$post_type = get_post_type( $object_id );
-				$meta_key  = ( 'course-bundle' === $post_type ) ? 'tutorpress_bundle_id' : 'tutorpress_course_id';
-				$all_levels = pmpro_getAllLevels( true, true );
-				foreach ( $all_levels as $lvl ) {
-					$assoc = get_pmpro_membership_level_meta( $lvl->id, $meta_key, true );
-					if ( $assoc && (int) $assoc === $object_id ) {
-						$level_ids[] = (int) $lvl->id;
-					}
-				}
-			}
-
-			$level_ids = array_values( array_unique( array_filter( $level_ids ) ) );
-			$found     = $level_ids;
-			$level_ids = $this->exclude_marked_sale_ids( $object_id, $level_ids );
-			if ( ! is_array( $level_ids ) || ( array() === $level_ids && array() !== $found ) ) {
+			if ( array() === $level_ids ) {
 				$info['plans'] = array();
 				return $info;
 			}
@@ -425,21 +414,17 @@ class Backend_Pricing {
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param int $object_id Course or bundle post ID.
+	 * @param int        $object_id Course or bundle post ID.
+	 * @param int[]|null $level_ids Precomputed owned ids. Null collects them.
 	 * @return object|false Pricing object with regular_price, sale_price, or false if no PMPro pricing.
 	 */
-	private function get_pmpro_backend_pricing( $object_id ) {
+	private function get_pmpro_backend_pricing( $object_id, $level_ids = null ) {
 		$object_id = absint( $object_id );
 		if ( ! $object_id ) {
 			return false;
 		}
 
-		// Detect if this is a bundle or course
-		$post_type = get_post_type( $object_id );
-		$is_bundle = ( 'course-bundle' === $post_type );
-
-		// Get all PMPro levels for this object
-		$level_ids = $this->get_level_ids_for_object( $object_id, $is_bundle );
+		$level_ids = is_array( $level_ids ) ? $level_ids : $this->get_level_ids_for_object( $object_id, 'course-bundle' === get_post_type( $object_id ) );
 
 		if ( empty( $level_ids ) ) {
 			return false; // No PMPro levels associated
@@ -507,82 +492,52 @@ class Backend_Pricing {
 	}
 
 	/**
-	 * Get PMPro level IDs for a course or bundle.
+	 * Owned PMPro level IDs for a course or bundle.
 	 *
-	 * Uses three lookup strategies:
-	 * 1. pmpro_memberships_pages table (standard PMPro restriction)
-	 * 2. Level meta reverse lookup (course-specific levels via tutorpress_course_id)
-	 * 3. Bundle expansion (bundle-specific levels via tutorpress_bundle_id)
+	 * The resolver's owned list. On publish, only allow_signups 1.
 	 *
 	 * @since 1.0.0
 	 *
 	 * @param int  $object_id Course or bundle post ID.
-	 * @param bool $is_bundle Whether this is a bundle (true) or course (false).
+	 * @param bool $is_bundle Unused. The resolver reads the post type.
 	 * @return array Array of PMPro level IDs.
 	 */
 	private function get_level_ids_for_object( $object_id, $is_bundle = false ) {
-		global $wpdb;
-
-		$level_ids = array();
-
-		// Primary: pmpro_memberships_pages table
-		if ( isset( $wpdb->pmpro_memberships_pages ) ) {
-			$found_ids = $wpdb->get_col(
-				$wpdb->prepare(
-					"SELECT membership_id FROM {$wpdb->pmpro_memberships_pages} WHERE page_id = %d",
-					$object_id
-				)
-			);
-			if ( is_array( $found_ids ) ) {
-				$level_ids = array_merge( $level_ids, array_map( 'intval', $found_ids ) );
-			}
-		}
-
-		// Secondary: Reverse meta lookup via course/bundle meta
-		if ( isset( $wpdb->pmpro_membership_levelmeta ) ) {
-			$meta_key = $is_bundle ? 'tutorpress_bundle_id' : 'tutorpress_course_id';
-			$found_ids = $wpdb->get_col(
-				$wpdb->prepare(
-					"SELECT pmpro_membership_level_id FROM {$wpdb->pmpro_membership_levelmeta}
-					 WHERE meta_key = %s AND meta_value = %s",
-					$meta_key,
-					(string) $object_id
-				)
-			);
-			if ( is_array( $found_ids ) ) {
-				$level_ids = array_merge( $level_ids, array_map( 'intval', $found_ids ) );
-			}
-		}
-
-		// Remove duplicates and ensure integers
-		$level_ids = array_values( array_unique( array_filter( $level_ids ) ) );
-		$filtered  = $this->exclude_marked_sale_ids( $object_id, $level_ids );
+		$resolved  = \TUTORPRESS_PMPRO\PMPro_Level_Resolver::resolve( (int) $object_id );
+		$level_ids = ( isset( $resolved['owned'] ) && is_array( $resolved['owned'] ) ) ? array_map( 'intval', $resolved['owned'] ) : array();
+		$filtered  = $this->filter_visible_level_ids( $object_id, $level_ids );
 
 		return is_array( $filtered ) ? $filtered : array();
 	}
 
 	/**
-	 * Drop retired and unlinked level IDs from a sale list.
-	 *
-	 * A non-ok removal-state read returns null so callers can withhold sale
-	 * output. An empty discovered list is unchanged. Marked IDs are removed
-	 * from every other list.
+	 * On publish, keep allow_signups 1. Otherwise return every id. A query error reads as no rows.
 	 *
 	 * @since 1.0.9
-	 *
-	 * @param int   $object_id Course or bundle post ID.
-	 * @param int[] $level_ids Discovered level IDs.
-	 * @return int[]|null Filtered IDs, or null when removal state cannot be read.
+	 * @param int   $object_id Course or bundle ID.
+	 * @param array $level_ids Candidate ids. Order and repeats stay.
+	 * @return int[]
 	 */
-	private function exclude_marked_sale_ids( $object_id, array $level_ids ) {
-		$marked = \TUTORPRESS_PMPRO\PMPro_Level_Removal_State::get_marked( $object_id );
-		if ( 'ok' !== $marked['result'] ) {
-			return null;
+	private function filter_visible_level_ids( $object_id, $level_ids ) {
+		$ids = array_values( array_filter( array_map( 'intval', (array) $level_ids ) ) );
+		if ( 'publish' !== get_post_status( (int) $object_id ) || array() === $ids ) {
+			return $ids;
 		}
-		if ( array() === $level_ids ) {
-			return $level_ids;
+		global $wpdb;
+		$in   = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT id, allow_signups FROM {$wpdb->pmpro_membership_levels} WHERE id IN ($in)", ...$ids ), ARRAY_A );
+		if ( '' !== $wpdb->last_error || ! is_array( $rows ) ) {
+			return array();
 		}
-		return array_values( array_diff( $level_ids, $marked['level_ids'] ) );
+		$open = array();
+		foreach ( $rows as $row ) {
+			if ( is_array( $row ) && 1 === (int) ( $row['allow_signups'] ?? 0 ) ) {
+				$open[ (int) $row['id'] ] = true;
+			}
+		}
+		return array_values( array_filter( $ids, static function ( $id ) use ( $open ) {
+			return isset( $open[ $id ] );
+		} ) );
 	}
 
 	/**

@@ -273,6 +273,7 @@ try {
 		$data = $res instanceof WP_REST_Response ? $res->get_data() : array();
 		return (int) ( is_array( $data ) ? ( $data['data']['id'] ?? 0 ) : 0 );
 	};
+	update_post_meta( $refresh, 'tutor_course_selling_option', 'one_time' );
 	$p1 = $make( 'es4r-a' );
 	$p2 = $make( 'es4r-b' );
 	$p3 = $make( 'es4r-c' );
@@ -294,7 +295,7 @@ try {
 	$res = rest_do_request( $req );
 	$body = $res->get_data();
 	$ids = wp_list_pluck( (array) ( is_array( $body ) ? ( $body['data']['plans'] ?? array() ) : array() ), 'id' );
-	tutorpress_pmpro_lds_assert( $res instanceof WP_REST_Response && 200 === (int) $res->get_status() && array( (int) $p3, (int) $p2 ) === $ids, 'course-refresh' );
+	tutorpress_pmpro_lds_assert( $res instanceof WP_REST_Response && 200 === (int) $res->get_status() && array( (int) $p1, (int) $p3, (int) $p2 ) === $ids, 'course-refresh' );
 	tutorpress_pmpro_lds_pass( 'course-refresh' );
 	$bundle = $base + 10;
 	tutorpress_pmpro_lds_assert( $bundle === (int) wp_insert_post( array( 'import_id' => $bundle, 'post_type' => 'course-bundle', 'post_status' => 'publish', 'post_title' => 'es5-' . $bundle, 'post_author' => 1 ) ), 'bundle-put-post' );
@@ -341,6 +342,7 @@ try {
 		$data = $res instanceof WP_REST_Response ? $res->get_data() : array();
 		return (int) ( is_array( $data ) ? ( $data['data']['id'] ?? 0 ) : 0 );
 	};
+	update_post_meta( $refresh_bundle, 'tutor_course_selling_option', 'one_time' );
 	$b1 = $make_bundle( 'es5r-a' );
 	$b2 = $make_bundle( 'es5r-b' );
 	$levels[] = $b1;
@@ -367,6 +369,7 @@ try {
 	$state::invalidate_object( $invalid );
 	$wpdb->insert( $wpdb->pmpro_memberships_pages, array( 'membership_id' => $held, 'page_id' => $invalid ) );
 	$pages_before = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $held, $invalid ) );
+	$own_sort_ids( $invalid );
 	$req = new WP_REST_Request( 'PUT', '/tutorpress/v1/courses/' . $invalid . '/subscriptions/sort' );
 	$req->set_header( 'Content-Type', 'application/json' );
 	$req->set_body( wp_json_encode( array( 'plan_order' => array( $second, $first ) ) ) );
@@ -374,7 +377,7 @@ try {
 	$data = $res->get_data();
 	$stored = array_map( 'intval', (array) get_post_meta( $invalid, '_tutorpress_pmpro_levels', true ) );
 	$pages_after = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $held, $invalid ) );
-	tutorpress_pmpro_lds_assert( $res instanceof WP_REST_Response && 500 === (int) $res->get_status() && is_array( $data ) && 'invalid_state' === ( $data['code'] ?? '' ) && $preset === $stored && 1 === $pages_before && 1 === $pages_after, 'course-invalid-state' );
+	tutorpress_pmpro_lds_assert( $res instanceof WP_REST_Response && 200 === (int) $res->get_status() && array( (int) $second, (int) $held, (int) $first ) === $stored && 1 === $pages_before && 1 === $pages_after, 'course-invalid-state' );
 	tutorpress_pmpro_lds_pass( 'course-invalid-state' );
 	$retired = $base + 13;
 	tutorpress_pmpro_lds_assert( $retired === (int) wp_insert_post( array( 'import_id' => $retired, 'post_type' => 'courses', 'post_status' => 'publish', 'post_title' => 'es6r-' . $retired, 'post_author' => 1 ) ), 'course-retired-post' );
@@ -389,6 +392,7 @@ try {
 		$data = $res instanceof WP_REST_Response ? $res->get_data() : array();
 		return (int) ( is_array( $data ) ? ( $data['data']['id'] ?? 0 ) : 0 );
 	};
+	update_post_meta( $retired, 'tutor_course_selling_option', 'one_time' );
 	$r1 = $make_retired( 'es6r-a' );
 	$r2 = $make_retired( 'es6r-b' );
 	$r3 = $make_retired( 'es6r-c' );
@@ -411,7 +415,7 @@ try {
 	$res = rest_do_request( $req );
 	$body = $res->get_data();
 	$ids = wp_list_pluck( (array) ( is_array( $body ) ? ( $body['data']['plans'] ?? array() ) : array() ), 'id' );
-	tutorpress_pmpro_lds_assert( $res instanceof WP_REST_Response && 200 === (int) $res->get_status() && array( (int) $r3, (int) $r2 ) === $ids, 'course-retired-keep' );
+	tutorpress_pmpro_lds_assert( $res instanceof WP_REST_Response && 200 === (int) $res->get_status() && array( (int) $r1, (int) $r3, (int) $r2 ) === $ids, 'course-retired-keep' );
 	tutorpress_pmpro_lds_pass( 'course-retired-keep' );
 	$legacy = $base + 14;
 	tutorpress_pmpro_lds_assert( $legacy === (int) wp_insert_post( array( 'import_id' => $legacy, 'post_type' => 'courses', 'post_status' => 'publish', 'post_title' => 'es6l-' . $legacy, 'post_author' => 1 ) ), 'legacy-post-post' );

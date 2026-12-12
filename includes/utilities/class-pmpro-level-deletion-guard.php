@@ -154,7 +154,7 @@ class PMPro_Level_Deletion_Guard {
 
 		$meta = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT meta_key, meta_value FROM `{$wpdb->pmpro_membership_levelmeta}` WHERE pmpro_membership_level_id = %d AND meta_key IN ('tutorpress_managed','tutorpress_course_id','tutorpress_bundle_id','TUTORPRESS_PMPRO_membership_model')",
+				"SELECT meta_key, meta_value FROM `{$wpdb->pmpro_membership_levelmeta}` WHERE pmpro_membership_level_id = %d AND meta_key IN ('tutorpress_course_id','tutorpress_bundle_id','TUTORPRESS_PMPRO_membership_model')",
 				$level_id
 			),
 			OBJECT_K
@@ -201,7 +201,6 @@ class PMPro_Level_Deletion_Guard {
 			return 'ineligible';
 		}
 
-		$managed = isset( $meta['tutorpress_managed'] ) ? (string) $meta['tutorpress_managed']->meta_value : '';
 		$crev    = isset( $meta['tutorpress_course_id'] ) ? (int) $meta['tutorpress_course_id']->meta_value : 0;
 		$brev    = isset( $meta['tutorpress_bundle_id'] ) ? (int) $meta['tutorpress_bundle_id']->meta_value : 0;
 		$model   = isset( $meta['TUTORPRESS_PMPRO_membership_model'] ) ? (string) $meta['TUTORPRESS_PMPRO_membership_model']->meta_value : '';
@@ -271,8 +270,7 @@ class PMPro_Level_Deletion_Guard {
 		}
 
 		$ok = (
-			'1' === $managed
-			&& $own === $object_id
+			$own === $object_id
 			&& (
 				( 'courses' === $object_type && in_array( $object_id, $pages, true ) )
 				|| ( 'course-bundle' === $object_type && $req_group )
