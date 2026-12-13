@@ -144,6 +144,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 		if ( defined( 'WP_CLI' ) ) {
 			add_action( 'init', array( Upgrade::class, 'maybe_upgrade' ) );
 		}
+
+		add_action( 'tutorpress_pmpro_stop_retired_billing', array( PMPro_Retired_Billing::class, 'stop' ), 10, 2 );
+		add_action( 'pmpro_after_checkout', array( PMPro_Retired_Billing::class, 'on_checkout' ), 10, 2 );
 	}
 
 	public function notice_tutor_missing() {
@@ -171,6 +174,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		require_once $this->path . 'includes/utilities/class-pmpro-level-removal-coordinator.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-resolver.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-sale-rule.php';
+		require_once $this->path . 'includes/utilities/class-pmpro-retired-billing.php';
 		require_once $this->path . 'includes/class-upgrade.php';
 		$this->paid_memberships_pro = new PaidMembershipsPro();
 
