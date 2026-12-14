@@ -853,13 +853,16 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 		}
 		$object_id = (int) ( $request->get_param( 'object_id' ) ?? $request->get_param( 'course_id' ) );
 		$info = $this->detect_object_type( $object_id ); $validation = call_user_func( $info['validate'], $object_id ); if ( is_wp_error( $validation ) ) { return $validation; }
-		if ( ! class_exists( '\\TUTORPRESS_PMPRO\\PMPro_Level_Cleanup' ) ) { require_once __DIR__ . '/../utilities/class-pmpro-level-cleanup.php'; }
-		$code = \TUTORPRESS_PMPRO\PMPro_Level_Removal_Coordinator::remove_level( $plan_id, $object_id );
-		if ( in_array( $code, array( 'ok', 'committed_with_warning' ), true ) ) {
+		$code = \TUTORPRESS_PMPRO\PMPro_Level_Removal::remove( $plan_id, $object_id, 'retire' );
+		if ( 'retired' === $code ) {
+			\TUTORPRESS_PMPRO\PMPro_Retired_Billing::queue_for_level( $plan_id );
+		}
+		if ( in_array( $code, array( 'ok', 'committed_with_warning', 'retired', 'unlinked' ), true ) ) {
 			$this->delete_schedule_options_if_level_gone( $plan_id );
 			return rest_ensure_response( TutorPress_Subscription_Utils::format_success_response( 'committed_with_warning' === $code ? array( 'warning' => true ) : null, __( 'PMPro membership level removed.', 'tutorpress-pmpro' ) ) );
 		}
-		$map = array( 'missing' => 404, 'protected' => 409, 'ineligible' => 409, 'ownership_conflict' => 409, 'busy' => 409, 'conflict' => 409 ); return TutorPress_Subscription_Utils::format_error_response( __( 'Failed to delete PMPro level.', 'tutorpress-pmpro' ), $code, isset( $map[ $code ] ) ? $map[ $code ] : 500 );
+		$code = 'skipped' === $code ? 'ownership_conflict' : $code;
+		$map = array( 'missing' => 404, 'ownership_conflict' => 409, 'busy' => 409, 'conflict' => 409 ); return TutorPress_Subscription_Utils::format_error_response( __( 'Failed to delete PMPro level.', 'tutorpress-pmpro' ), $code, isset( $map[ $code ] ) ? $map[ $code ] : 500 );
 	}
 
 	/**

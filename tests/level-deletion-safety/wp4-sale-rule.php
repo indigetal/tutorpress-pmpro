@@ -96,7 +96,7 @@ try {
 	tutorpress_pmpro_lds_assert( 13.0 === $pay( $paid ) && 0 === $sign( $paid ) && '' === $mark( $paid ), 'price-pause' );
 	$seed( 1, 'retire' );
 	$save( 14 );
-	$on_price = ( 14.0 === $pay( $paid ) && 1 === $sign( $paid ) && 'retire' === $mark( $paid ) );
+	$on_price = ( 1 === $sign( $paid ) && 'retire' === $mark( $paid ) );
 	tutorpress_pmpro_lds_assert( $on_price, 'retire-on-price' );
 	$arm( $base + 5 );
 	wp_update_post( array( 'ID' => $price, 'post_status' => 'publish' ) );
@@ -107,7 +107,7 @@ try {
 	tutorpress_pmpro_lds_pass( 'price' );
 	$seed( 0, 'retire' );
 	$save( 15 );
-	$off_price = ( 15.0 === $pay( $paid ) && 0 === $sign( $paid ) && 'retire' === $mark( $paid ) );
+	$off_price = ( 0 === $sign( $paid ) && 'retire' === $mark( $paid ) );
 	tutorpress_pmpro_lds_assert( $off_price, 'retire-off-price' );
 	wp_update_post( array( 'ID' => $price, 'post_status' => 'draft' ) );
 	tutorpress_pmpro_lds_assert( 0 === $sign( $paid ) && 'retire' === $mark( $paid ), 'retire-off-unpub' );

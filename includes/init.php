@@ -174,6 +174,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		require_once $this->path . 'includes/utilities/class-pmpro-level-removal-coordinator.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-resolver.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-sale-rule.php';
+		require_once $this->path . 'includes/utilities/class-pmpro-level-removal.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-retired-billing.php';
 		require_once $this->path . 'includes/class-upgrade.php';
 		$this->paid_memberships_pro = new PaidMembershipsPro();
@@ -1404,16 +1405,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	}
 
 	/**
-	 * Apply guarded deletion to a typed live ID set for reconciliation.
-	 *
-	 * Preflights every ID with Guard::evaluate. `protected`, `ineligible`, and
-	 * `ownership_conflict` halt the whole set: no coordinator, no empty-group
-	 * helper; halt IDs keep their Guard code and the rest are `unprocessed`.
-	 * `shared_unlink` is not a halt. Otherwise each ID is handed to the
-	 * coordinator once. `ok`, `committed_with_warning`, and runtime
-	 * `protected` / `ineligible` / `ownership_conflict` continue; any other
-	 * code (including `missing`) stops later IDs as `unprocessed`. The legacy
-	 * empty-group helper runs only when that live pass fully continues and
+	 * Remove a typed live ID set for reconciliation, each ID on its own through
+	 * PMPro_Level_Removal::remove() with cause `switch`. No result stops the loop.
+	 * The legacy empty-group helper runs only when the removal gate passes and
 	 * snapshot `stale_ids` is empty.
 	 *
 	 * @param int   $oid   Course or bundle post ID.
@@ -1422,14 +1416,26 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @return array List of `array( int $level_id, string $code )`.
 	 */
 	private function apply_typed_live_deletes( $oid, $ids, $state = array() ) {
-		$oid = (int) $oid; $type = get_post_type( $oid ); $ids = array_values( array_unique( array_filter( array_map( 'intval', (array) $ids ) ) ) ); $out = array(); $halt = false; $dec = array();
-		foreach ( $ids as $lid ) { $dec[ $lid ] = PMPro_Level_Deletion_Guard::evaluate( $lid, $oid, $type ); if ( in_array( $dec[ $lid ], array( 'protected', 'ineligible', 'ownership_conflict' ), true ) ) { $halt = true; } }
-		if ( $halt ) { foreach ( $ids as $lid ) { $out[] = array( $lid, in_array( $dec[ $lid ], array( 'protected', 'ineligible', 'ownership_conflict' ), true ) ? $dec[ $lid ] : 'unprocessed' ); } return $out; }
-		if ( $ids && ! class_exists( '\\TUTORPRESS_PMPRO\\PMPro_Level_Cleanup' ) ) { require_once $this->path . 'includes/utilities/class-pmpro-level-cleanup.php'; }
-		$ok = true;
-		foreach ( $ids as $lid ) { if ( ! $ok ) { $out[] = array( $lid, 'unprocessed' ); continue; } $code = PMPro_Level_Deletion_Coordinator::delete_level( $lid, $oid, $type ); $out[] = array( $lid, $code ); if ( ! in_array( $code, array( 'ok', 'committed_with_warning', 'protected', 'ineligible', 'ownership_conflict' ), true ) ) { $ok = false; } }
-		if ( $ok && empty( array_filter( array_map( 'intval', (array) ( isset( $state['stale_ids'] ) ? $state['stale_ids'] : array() ) ) ) ) ) { self::delete_course_level_group_if_empty( $oid ); }
+		$oid = (int) $oid; $ids = array_values( array_unique( array_filter( array_map( 'intval', (array) $ids ) ) ) ); $out = array();
+		foreach ( $ids as $lid ) { $out[] = array( $lid, PMPro_Level_Removal::remove( $lid, $oid, 'switch' ) ); }
+		if ( self::removal_rows_allow_follow_up( $out ) && empty( array_filter( array_map( 'intval', (array) ( isset( $state['stale_ids'] ) ? $state['stale_ids'] : array() ) ) ) ) ) { self::delete_course_level_group_if_empty( $oid ); }
 		return $out;
+	}
+
+	/**
+	 * Whether an object's dependent save work may run after its removal rows.
+	 *
+	 * Done: `ok`, `committed_with_warning`, `retired`, `unlinked`. Not done and not a
+	 * failure: `ownership_conflict`, `shared_unlink`, `skipped`. Any other code fails.
+	 *
+	 * @since 1.0.9
+	 * @param array $rows List of `array( int $level_id, string $code )`.
+	 * @return bool True when no row failed.
+	 */
+	private static function removal_rows_allow_follow_up( $rows ) {
+		$pass = array( 'ok', 'committed_with_warning', 'retired', 'unlinked', 'ownership_conflict', 'shared_unlink', 'skipped' );
+		foreach ( (array) $rows as $row ) { if ( ! in_array( $row[1], $pass, true ) ) { return false; } }
+		return true;
 	}
 
 	/**
@@ -1459,9 +1465,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$one_time = isset( $state['one_time_ids'] ) ? (array) $state['one_time_ids'] : array();
 		$recurring = isset( $state['recurring_ids'] ) ? (array) $state['recurring_ids'] : array();
 		$out = $this->apply_typed_live_deletes( $object_id, $one_time, $state );
-		$ok = true; $has = false;
-		foreach ( $out as $row ) { if ( in_array( $row[1], array( 'ok', 'committed_with_warning' ), true ) ) { $has = true; } elseif ( ! in_array( $row[1], array( 'protected', 'ineligible', 'ownership_conflict' ), true ) ) { $ok = false; } }
-		if ( $ok && ( ! $out || $has ) ) { $type = get_post_type( $object_id ); foreach ( $recurring as $rid ) { $rid = (int) $rid; if ( 'allowed' !== PMPro_Level_Deletion_Guard::evaluate( $rid, $object_id, $type ) ) { continue; } if ( ! self::add_level_to_course_group( $object_id, $rid, $post_type ) ) { break; } } }
+		if ( self::removal_rows_allow_follow_up( $out ) ) { $type = get_post_type( $object_id ); foreach ( $recurring as $rid ) { $rid = (int) $rid; if ( 'allowed' !== PMPro_Level_Deletion_Guard::evaluate( $rid, $object_id, $type ) ) { continue; } if ( ! self::add_level_to_course_group( $object_id, $rid, $post_type ) ) { break; } } }
 		return $out;
 	}
 
@@ -1526,12 +1530,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$one_time = isset( $state['one_time_ids'] ) ? (array) $state['one_time_ids'] : array();
 		$recurring = isset( $state['recurring_ids'] ) ? (array) $state['recurring_ids'] : array();
 		$out = $this->apply_typed_live_deletes( $object_id, $recurring, $state );
-		$ok = true; $has = false;
-		foreach ( $out as $row ) { if ( in_array( $row[1], array( 'ok', 'committed_with_warning' ), true ) ) { $has = true; } elseif ( ! in_array( $row[1], array( 'protected', 'ineligible', 'ownership_conflict' ), true ) ) { $ok = false; } }
-		if ( $ok && ( ! $out || $has ) ) {
+		if ( self::removal_rows_allow_follow_up( $out ) ) {
 			$price = floatval( get_post_meta( $object_id, 'tutor_course_price', true ) );
 			if ( 'course-bundle' === $post_type && $price <= 0 ) { $price = floatval( $this->calculate_bundle_regular_price( $object_id ) ); }
-			if ( $one_time ) { $lid = (int) $one_time[0]; if ( 'allowed' === PMPro_Level_Deletion_Guard::classify_relationship( $lid, $object_id, $post_type ) ) { $this->update_one_time_survivor_level( $lid ); $this->price_one_time_level( $object_id, $lid, $post_type, $price ); } }
+			if ( $one_time ) { list( $lid, $extra ) = self::one_time_survivor_and_extras( $object_id, $one_time ); foreach ( $extra as $xid ) { $out[] = array( $xid, PMPro_Level_Removal::remove( $xid, $object_id, 'retire' ) ); }
+				if ( $lid && 'allowed' === PMPro_Level_Deletion_Guard::classify_relationship( $lid, $object_id, $post_type ) ) { $this->update_one_time_survivor_level( $lid ); $this->price_one_time_level( $object_id, $lid, $post_type, $price ); } }
 			elseif ( $price > 0 && array() === (array) ( isset( $state['marked_one_time_ids'] ) ? $state['marked_one_time_ids'] : array() ) ) {
 				$lid = $this->insert_one_time_level( $object_id );
 				if ( $lid && $this->append_current_pmpro_level_meta( $object_id, $lid ) && $this->write_one_time_ownership_markers( $object_id, $lid, $post_type ) ) {
@@ -1548,6 +1551,23 @@ if ( ! defined( 'ABSPATH' ) ) {
 			}
 		}
 		return $out;
+	}
+
+	/**
+	 * Split unmarked one-time ids into the survivor and the owned extras, in resolver extras order.
+	 *
+	 * Extras order is owned-not-adopted first, then adopted, each ascending. Unowned ids are left out.
+	 *
+	 * @since 1.0.9
+	 * @param int   $object_id Course or bundle post ID.
+	 * @param int[] $one_time  Unmarked one-time level IDs from discovery.
+	 * @return array{0: int, 1: int[]} Survivor ID (0 when none is owned) and the extras to retire.
+	 */
+	private static function one_time_survivor_and_extras( $object_id, $one_time ) {
+		$r   = PMPro_Level_Resolver::resolve( (int) $object_id, true );
+		$own = array_merge( array_diff( $r['owned'], $r['adopted'] ), $r['adopted'] );
+		$own = array_values( array_intersect( $own, $r['one_time'], array_map( 'intval', (array) $one_time ) ) );
+		return array( (int) ( $own[0] ?? 0 ), array_slice( $own, 1 ) );
 	}
 
 	/**
@@ -1691,9 +1711,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @return array Payload for report_reconcile_result(); empty reason is silent.
 	 */
 	private function build_reconcile_result( $oid, $branch, $intent, $rows ) {
-		$intended = array(); $committed = array(); $blocked = array(); $unprocessed = array(); $halt = false; $stop = false; $failed = '';
-		foreach ( (array) $rows as $row ) { $id = isset( $row[0] ) ? absint( $row[0] ) : 0; $code = isset( $row[1] ) ? sanitize_key( (string) $row[1] ) : ''; if ( $id <= 0 ) { continue; } $intended[] = $id; if ( in_array( $code, array( 'ok', 'committed_with_warning' ), true ) ) { $committed[] = $id; } elseif ( 'unprocessed' === $code ) { $unprocessed[] = $id; } else { $blocked[] = $id; if ( '' === $failed ) { $failed = $code; } if ( in_array( $code, array( 'protected', 'ineligible', 'ownership_conflict' ), true ) ) { $halt = true; } else { $stop = true; } } }
-		return array( 'object_id' => (int) $oid, 'branch' => $branch, 'intent' => is_array( $intent ) ? $intent : array(), 'intended_ids' => $intended, 'committed_ids' => $committed, 'blocked_ids' => $blocked, 'unprocessed_ids' => $unprocessed, 'reason' => ( $stop ? 'runtime_failure' : ( $halt && ! $committed ? 'preflight_halt' : '' ) ), 'failed_code' => $failed );
+		$intended = array(); $committed = array(); $blocked = array(); $unprocessed = array(); $failed = '';
+		foreach ( (array) $rows as $row ) { $id = isset( $row[0] ) ? absint( $row[0] ) : 0; $code = isset( $row[1] ) ? sanitize_key( (string) $row[1] ) : ''; if ( $id <= 0 ) { continue; } $intended[] = $id; if ( in_array( $code, array( 'ok', 'committed_with_warning', 'retired', 'unlinked' ), true ) ) { $committed[] = $id; } elseif ( 'unprocessed' === $code ) { $unprocessed[] = $id; } else { $blocked[] = $id; if ( '' === $failed && ! self::removal_rows_allow_follow_up( array( $row ) ) ) { $failed = $code; } } }
+		return array( 'object_id' => (int) $oid, 'branch' => $branch, 'intent' => is_array( $intent ) ? $intent : array(), 'intended_ids' => $intended, 'committed_ids' => $committed, 'blocked_ids' => $blocked, 'unprocessed_ids' => $unprocessed, 'reason' => ( '' !== $failed ? 'runtime_failure' : '' ), 'failed_code' => $failed );
 	}
 
 	/**
@@ -2039,10 +2059,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	/**
 	 * Required-mode read-only PMPro level discovery.
 	 *
-	 * A non-ok removal-state read for `auto_create`, `reconcile_course`, and
-	 * `reconcile_bundle` returns the incomplete result. An ok read, including
-	 * empty metadata, keeps the marked arrays. `permanent_course` and
-	 * `permanent_bundle` do not read removal state.
+	 * In `auto_create`, `reconcile_course`, and `reconcile_bundle` (not the permanent modes), a level
+	 * whose `tutorpress_signups_off_by` (lowest meta_id) is `switch` or `retire`
+	 * is marked, by its stored kind; a failed read returns the incomplete result.
 	 *
 	 * @param int    $object_id Object post ID.
 	 * @param string $mode      Required discovery mode.
@@ -2053,7 +2072,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 		if ( ! in_array( $mode, array( 'permanent_course', 'permanent_bundle', 'reconcile_course', 'reconcile_bundle', 'auto_create' ), true ) ) { return $inc; }
 		global $wpdb;
 		if ( ! isset( $wpdb->pmpro_membership_levels ) || ( 'auto_create' !== $mode && ! isset( $wpdb->pmpro_memberships_pages ) ) ) { return $inc; }
-		if ( in_array( $mode, array( 'permanent_bundle', 'reconcile_course', 'reconcile_bundle' ), true ) && ! isset( $wpdb->pmpro_membership_levelmeta ) ) { return $inc; }
+		$mk = in_array( $mode, array( 'auto_create', 'reconcile_course', 'reconcile_bundle' ), true );
+		if ( ( $mk || 'permanent_bundle' === $mode ) && ! isset( $wpdb->pmpro_membership_levelmeta ) ) { return $inc; }
 		$pages = array();
 		if ( 'auto_create' !== $mode ) { $wpdb->last_error = ''; $pages = $wpdb->get_col( $wpdb->prepare( "SELECT membership_id FROM {$wpdb->pmpro_memberships_pages} WHERE page_id = %d", (int) $object_id ) ); if ( '' !== (string) $wpdb->last_error ) { return $inc; } }
 		$meta = get_post_meta( (int) $object_id, '_tutorpress_pmpro_levels', true );
@@ -2068,36 +2088,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 			$id = (int) $id; if ( $id > 0 ) { $ids[ $id ] = $id; }
 		}
 		$stale = array(); $rows = array(); $ot = array(); $rc = array();
+		$mark = $mk ? ", ( SELECT m.meta_value FROM {$wpdb->pmpro_membership_levelmeta} m WHERE m.pmpro_membership_level_id = l.id AND m.meta_key = 'tutorpress_signups_off_by' ORDER BY m.meta_id ASC LIMIT 1 ) AS marker" : '';
 		foreach ( $ids as $lid ) {
 			$wpdb->last_error = '';
-			$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, billing_amount, cycle_number FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $lid ), ARRAY_A );
+			$row = $wpdb->get_row( $wpdb->prepare( "SELECT l.id, l.billing_amount, l.cycle_number{$mark} FROM {$wpdb->pmpro_membership_levels} l WHERE l.id = %d", $lid ), ARRAY_A );
 			if ( '' !== (string) $wpdb->last_error ) { return $inc; }
 			if ( ! is_array( $row ) || empty( $row['id'] ) ) { $stale[] = $lid; } else { $rid = (int) $row['id']; $rows[ $rid ] = $row; if ( (float) $row['billing_amount'] <= 0 && 0 === (int) $row['cycle_number'] ) { $ot[] = $rid; } else { $rc[] = $rid; } }
 		}
 		$marked_ot = array();
 		$marked_rc = array();
-		if ( in_array( $mode, array( 'auto_create', 'reconcile_course', 'reconcile_bundle' ), true ) ) {
-			$read = PMPro_Level_Removal_State::get_object_state( (int) $object_id );
-			if ( ! isset( $read['result'] ) || 'ok' !== $read['result'] ) {
-				return $inc;
-			}
-			$levels = array();
-			if ( isset( $read['payload'] ) && is_array( $read['payload'] ) && isset( $read['payload']['levels'] ) && is_array( $read['payload']['levels'] ) ) {
-				$levels = $read['payload']['levels'];
-			}
-			foreach ( array_keys( $rows ) as $rid ) {
-				$rid  = (int) $rid;
-				$pair = ( isset( $levels[ $rid ] ) && is_array( $levels[ $rid ] ) ) ? $levels[ $rid ] : null;
-				if ( ! is_array( $pair ) || ( PMPro_Level_Removal_State::STATE_RETIRED !== $pair['state'] && PMPro_Level_Removal_State::STATE_UNLINKED !== $pair['state'] ) ) {
-					continue;
-				}
-				if ( PMPro_Level_Removal_State::KIND_ONE_TIME === $pair['kind'] ) {
-					$marked_ot[] = $rid;
-				} elseif ( PMPro_Level_Removal_State::KIND_RECURRING === $pair['kind'] ) {
-					$marked_rc[] = $rid;
-				}
-			}
-		}
+		foreach ( $rows as $rid => $row ) { if ( $mk && in_array( (string) $row['marker'], array( 'switch', 'retire' ), true ) ) { if ( in_array( $rid, $ot, true ) ) { $marked_ot[] = $rid; } else { $marked_rc[] = $rid; } } }
 		return array( 'incomplete' => false, 'ids' => array_values( $ids ), 'stale_ids' => $stale, 'rows' => $rows, 'one_time_ids' => $ot, 'recurring_ids' => $rc, 'marked_one_time_ids' => $marked_ot, 'marked_recurring_ids' => $marked_rc );
 	}
 
@@ -2577,15 +2577,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 
 		$out = $this->apply_typed_live_deletes( $object_id, $recurring_ids, $auto_create_state );
-		$ok = true; $has = false;
-		foreach ( $out as $row ) {
-			if ( in_array( $row[1], array( 'ok', 'committed_with_warning' ), true ) ) { $has = true; }
-			elseif ( ! in_array( $row[1], array( 'protected', 'ineligible', 'ownership_conflict' ), true ) ) { $ok = false; }
-		}
-		if ( ! $ok || ( $out && ! $has ) ) { return; }
+		if ( ! self::removal_rows_allow_follow_up( $out ) ) { return; }
 		if ( $one_time_ids ) {
-			$lid = (int) $one_time_ids[0];
-			if ( 'allowed' === PMPro_Level_Deletion_Guard::classify_relationship( $lid, $object_id, $post_type ) ) {
+			list( $lid, $extra ) = self::one_time_survivor_and_extras( $object_id, $one_time_ids );
+			foreach ( $extra as $xid ) { PMPro_Level_Removal::remove( $xid, $object_id, 'retire' ); }
+			if ( $lid && 'allowed' === PMPro_Level_Deletion_Guard::classify_relationship( $lid, $object_id, $post_type ) ) {
 				$this->update_one_time_survivor_level( $lid );
 				$this->price_one_time_level( $object_id, $lid, $post_type, floatval( $regular_price ) );
 			}
