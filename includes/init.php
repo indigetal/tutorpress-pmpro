@@ -35,7 +35,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 */
 	private $reconcile_scheduled = array();
 	private $permanent_delete_freeze = array();
-	private $detectable_rest_intent = null;
 
 	/**
 	 * Constructor
@@ -111,7 +110,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$this->load_TUTORPRESS_PMPRO();
 
 		// Auto-create one-time PMPro levels when selling_option is set to one_time
-		add_filter( 'rest_pre_insert_courses', array( $this, 'veto_detectable_rest_pmpro_deletion' ), 10, 2 );
 		add_action( 'rest_after_insert_courses', array( $this, 'auto_create_one_time_level_for_course' ), 10, 3 );
 		add_action( 'rest_after_insert_course-bundle', array( $this, 'auto_create_one_time_level_for_bundle' ), 10, 3 );
 
@@ -127,7 +125,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 		add_action( 'handle_bulk_actions-edit-courses', array( $this, 'handle_reconcile_bulk_action' ), 10, 3 );
 
 		// Bundle reconcile hooks (mirror course hooks)
-		add_filter( 'rest_pre_insert_course-bundle', array( $this, 'veto_detectable_rest_pmpro_deletion' ), 10, 2 );
 		add_action( 'rest_after_insert_course-bundle', array( $this, 'reconcile_bundle_levels_rest' ), 20, 3 );
 		add_action( 'save_post_course-bundle', array( $this, 'schedule_reconcile_bundle_levels' ), 999, 3 );
 		add_action( 'transition_post_status', array( $this, 'maybe_reconcile_bundle_on_status' ), 20, 3 );
@@ -2165,59 +2162,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 			elseif ( 'stale_cleanup' === $ceil ) { $out = PMPro_Level_Cleanup::cleanup_missing_level( $post_id, $lid ); if ( 'ok' !== $out && 'skip' !== $out ) { $ok = false; break; } }
 		}
 		if ( $ok ) { PMPro_Level_Cleanup::delete_owned_empty_group( $post_id ); }
-	}
-
-	/**
-	 * Reject REST course/bundle updates that would delete a blocked level.
-	 *
-	 * `rest_pre_insert_courses` / `rest_pre_insert_course-bundle` callback.
-	 * Autosave, creates (ID 0), other post types, and requests with no selling
-	 * option or price-type intent return `$prepared_post` unchanged. Top-level
-	 * canonical keys win over `meta` / `meta_input`; omitted companions come
-	 * from stored postmeta. `free` and `membership` preflight all live IDs,
-	 * `subscription` one-time IDs, and `one_time` recurring IDs via reconcile
-	 * discovery. Incomplete discovery or Guard `protected` / `ineligible` /
-	 * `ownership_conflict` returns 409 `tutorpress_pmpro_level_deletion_blocked`.
-	 * Performs no coordinator, stale cleanup, or association writes.
-	 *
-	 * @param object           $prepared_post Prepared post data.
-	 * @param \WP_REST_Request $request       REST request.
-	 * @return object|\WP_Error
-	 */
-	public function veto_detectable_rest_pmpro_deletion( $prepared_post, $request ) {
-		$this->detectable_rest_intent = null;
-		if ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) { return $prepared_post; }
-		$id = ( is_object( $prepared_post ) && ! empty( $prepared_post->ID ) ) ? (int) $prepared_post->ID : 0;
-		if ( $id <= 0 ) { return $prepared_post; }
-		$type = ( is_object( $prepared_post ) && ! empty( $prepared_post->post_type ) ) ? $prepared_post->post_type : get_post_type( $id );
-		$so = null; $pt = null; $gp = is_object( $request ) && method_exists( $request, 'get_param' );
-		$meta = ( $gp && is_array( $request->get_param( 'meta' ) ) ) ? $request->get_param( 'meta' ) : array(); $mi = ( $gp && is_array( $request->get_param( 'meta_input' ) ) ) ? $request->get_param( 'meta_input' ) : array();
-		if ( 'courses' === $type ) {
-			$cs = ( $gp && is_array( $request->get_param( 'course_settings' ) ) ) ? $request->get_param( 'course_settings' ) : array();
-			if ( array_key_exists( 'selling_option', $cs ) ) { $so = $cs['selling_option']; } elseif ( array_key_exists( 'subscription_enabled', $cs ) ) { $so = empty( $cs['subscription_enabled'] ) ? 'one_time' : 'subscription'; }
-			if ( array_key_exists( 'pricing_model', $cs ) ) { $pt = ( 'free' === $cs['pricing_model'] ) ? 'free' : 'paid'; if ( array_key_exists( 'is_public_course', $cs ) && $cs['is_public_course'] && 'paid' === $pt ) { $pt = 'free'; } }
-			if ( null === $so ) { foreach ( array( $meta, $mi ) as $bag ) { if ( array_key_exists( 'tutor_course_selling_option', $bag ) ) { $so = $bag['tutor_course_selling_option']; break; } if ( array_key_exists( 'selling_option', $bag ) ) { $so = $bag['selling_option']; break; } } }
-			if ( null === $pt ) { foreach ( array( $meta, $mi ) as $bag ) { foreach ( array( '_tutor_course_price_type', 'tutor_course_price_type', 'price_type' ) as $k ) { if ( array_key_exists( $k, $bag ) ) { $pt = $bag[ $k ]; break 2; } } } }
-		} elseif ( 'course-bundle' === $type ) {
-			if ( $gp ) { foreach ( array( 'selling_option', 'tutor_course_selling_option' ) as $k ) { if ( null === $so ) { $so = $request->get_param( $k ); } } foreach ( array( 'price_type', 'tutor_course_price_type', '_tutor_course_price_type' ) as $k ) { if ( null === $pt ) { $pt = $request->get_param( $k ); } } }
-			if ( null === $so ) { foreach ( array( $meta, $mi ) as $bag ) { foreach ( array( 'selling_option', 'tutor_course_selling_option' ) as $k ) { if ( array_key_exists( $k, $bag ) ) { $so = $bag[ $k ]; break 2; } } } }
-			if ( null === $pt ) { foreach ( array( $meta, $mi ) as $bag ) { foreach ( array( 'price_type', 'tutor_course_price_type', '_tutor_course_price_type' ) as $k ) { if ( array_key_exists( $k, $bag ) ) { $pt = $bag[ $k ]; break 2; } } } }
-			if ( null !== $so && is_callable( array( '\\TutorPress_Bundle', 'sanitize_selling_option' ) ) ) { $so = \TutorPress_Bundle::sanitize_selling_option( $so ); }
-			if ( null !== $pt && is_callable( array( '\\TutorPress_Bundle', 'sanitize_price_type' ) ) ) { $pt = \TutorPress_Bundle::sanitize_price_type( $pt ); }
-		} else { return $prepared_post; }
-		if ( null === $so && null === $pt ) { return $prepared_post; }
-		if ( is_string( $so ) ) { $so = sanitize_text_field( $so ); } if ( is_string( $pt ) ) { $pt = sanitize_text_field( $pt ); }
-		if ( null === $so ) { $so = get_post_meta( $id, 'tutor_course_selling_option', true ); } if ( null === $pt ) { $pt = get_post_meta( $id, '_tutor_course_price_type', true ); }
-		$this->detectable_rest_intent = array( 'selling_option' => $so, 'price_type' => $pt );
-		if ( 'free' === $pt ) { $kind = 'all'; } elseif ( 'membership' === $so ) { $kind = 'all'; } elseif ( 'subscription' === $so ) { $kind = 'ot'; } elseif ( 'one_time' === $so ) { $kind = 'rc'; } else { return $prepared_post; }
-		$disc = $this->discover_pmpro_levels( $id, ( 'courses' === $type ) ? 'reconcile_course' : 'reconcile_bundle' );
-		$err = new \WP_Error( 'tutorpress_pmpro_level_deletion_blocked', __( 'This save would delete a membership level that is protected or ineligible.', 'tutorpress-pmpro' ), array( 'status' => 409 ) );
-		if ( ! empty( $disc['incomplete'] ) ) { return $err; }
-		$marked = array_map( 'intval', array_merge( (array) $disc['marked_one_time_ids'], (array) $disc['marked_recurring_ids'] ) );
-		$raw = ( 'all' === $kind ) ? array_keys( (array) $disc['rows'] ) : ( ( 'ot' === $kind ) ? (array) $disc['one_time_ids'] : (array) $disc['recurring_ids'] );
-		$tg = array_values( array_diff( array_map( 'intval', $raw ), $marked ) );
-		foreach ( $tg as $lid ) { $lid = (int) $lid; if ( $lid > 0 && in_array( PMPro_Level_Deletion_Guard::evaluate( $lid, $id, $type ), array( 'protected', 'ineligible', 'ownership_conflict' ), true ) ) { return $err; } }
-		return $prepared_post;
 	}
 
 	/**
