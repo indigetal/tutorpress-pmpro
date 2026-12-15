@@ -262,17 +262,6 @@ class PMPro_Level_Deletion_Coordinator {
 	private static $g_ps = array();
 
 	/**
-	 * Object IDs whose removal maps are locked for this delete.
-	 *
-	 * Empty when no removal-state row names the level. Released in reverse
-	 * order. Advisory locks survive ROLLBACK, so every exit releases them.
-	 *
-	 * @since 1.0.9
-	 * @var int[]
-	 */
-	private static $g_os = array();
-
-	/**
 	 * Whether the addon's pmpro_delete_membership_level listener is suppressed.
 	 *
 	 * @since 1.0.8
@@ -425,7 +414,6 @@ class PMPro_Level_Deletion_Coordinator {
 	 */
 	public static function run_shutdown_guard() {
 		if ( ! self::$g_on ) {
-			self::release_state_locks();
 			return;
 		}
 		self::$g_on = false;
@@ -433,93 +421,7 @@ class PMPro_Level_Deletion_Coordinator {
 			self::control_transaction( 'rollback' );
 		}
 		self::invalidate_deletion_caches( self::$g_lv, self::$g_ps );
-		self::release_state_locks();
 		self::release_advisory_lock( self::$g_lv );
-	}
-
-	/**
-	 * Invalidate removal-state storage and release object locks in reverse order.
-	 *
-	 * Callers release the level lock afterward. A transaction rollback does
-	 * not release these advisory locks.
-	 *
-	 * @since 1.0.9
-	 *
-	 * @return string released, or the first object-lock release failure.
-	 */
-	private static function release_state_locks() {
-		foreach ( self::$g_os as $oid ) {
-			PMPro_Level_Removal_State::invalidate_object_storage( $oid );
-		}
-		$code = 'released';
-		foreach ( array_reverse( self::$g_os ) as $oid ) {
-			$released = PMPro_Level_Removal_State::release_object_lock( $oid );
-			if ( 'released' !== $released && 'released' === $code ) {
-				$code = $released;
-			}
-		}
-		self::$g_os = array();
-		return $code;
-	}
-
-	/**
-	 * Lock every object whose removal map names this level.
-	 *
-	 * Call only while the level advisory lock is held and before START
-	 * TRANSACTION. An empty match list takes no object locks. A lock
-	 * failure releases object locks already acquired.
-	 *
-	 * @since 1.0.9
-	 *
-	 * @param int $level_id PMPro membership level ID.
-	 * @return string ok, invalid_state, state_read_error, or a lock code.
-	 */
-	private static function lock_state_objects( $level_id ) {
-		$found = PMPro_Level_Removal_State::get_level_matches( (int) $level_id );
-		if ( 'ok' !== ( $found['result'] ?? '' ) ) {
-			return (string) ( $found['result'] ?? 'state_read_error' );
-		}
-		$ids = array_map( 'absint', array_keys( (array) ( $found['matches'] ?? array() ) ) );
-		sort( $ids, SORT_NUMERIC );
-		foreach ( $ids as $oid ) {
-			if ( $oid <= 0 ) {
-				continue;
-			}
-			$lock = PMPro_Level_Removal_State::acquire_object_lock( $oid );
-			if ( 'acquired' !== $lock ) {
-				self::release_state_locks();
-				return $lock;
-			}
-			self::$g_os[] = $oid;
-		}
-		return 'ok';
-	}
-
-	/**
-	 * Remove this level's pair from each locked object map.
-	 *
-	 * Requires the caller transaction and the object advisory locks.
-	 * remove_pair() takes the row lock. invalid_state and state_read_error
-	 * pass through. Any other failure, or a payload that still names the
-	 * level, is cleanup_failed.
-	 *
-	 * @since 1.0.9
-	 *
-	 * @param int $level_id PMPro membership level ID.
-	 * @return string ok, invalid_state, state_read_error, or cleanup_failed.
-	 */
-	private static function remove_state_pairs( $level_id ) {
-		foreach ( self::$g_os as $oid ) {
-			$removed = PMPro_Level_Removal_State::remove_pair( $oid, (int) $level_id );
-			if ( 'ok' !== ( $removed['result'] ?? '' ) ) {
-				$result = (string) ( $removed['result'] ?? 'cleanup_failed' );
-				return ( 'invalid_state' === $result || 'state_read_error' === $result ) ? $result : 'cleanup_failed';
-			}
-			if ( isset( $removed['payload']['levels'][ (int) $level_id ] ) ) {
-				return 'cleanup_failed';
-			}
-		}
-		return 'ok';
 	}
 
 	/**
@@ -572,14 +474,13 @@ class PMPro_Level_Deletion_Coordinator {
 	 * Delete a sole-owned level or unlink a shared level from one object.
 	 *
 	 * First preflight returns immediately for any outcome other than allowed
-	 * or shared_unlink. After the level lock, removal-state objects are
-	 * locked in ascending ID order, then START TRANSACTION. A second
+	 * or shared_unlink. After the level lock, START TRANSACTION. A second
 	 * in-lock preflight decides the branch.
 	 *
-	 * Shared unlink rolls back this transaction, releases object locks, then
-	 * delegates requester association removal. Sole allowed deletion fires
+	 * Shared unlink rolls back this transaction, then delegates requester
+	 * association removal. Sole allowed deletion fires
 	 * pmpro_delete_membership_level under a savepoint, writes remaining rows,
-	 * removes pair entries, and commits.
+	 * and commits.
 	 *
 	 * @since 1.0.8
 	 *
@@ -600,15 +501,9 @@ class PMPro_Level_Deletion_Coordinator {
 		if ( 'acquired' !== $lock ) {
 			return $lock;
 		}
-		$state = self::lock_state_objects( $level_id );
-		if ( 'ok' !== $state ) {
-			return 'released' !== self::release_advisory_lock( $level_id ) ? 'lock_release_failed' : $state;
-		}
 		$begin = self::control_transaction( 'begin' );
 		if ( 'ok' !== $begin ) {
-			$objects = self::release_state_locks();
-			$level   = self::release_advisory_lock( $level_id );
-			return ( 'released' !== $objects || 'released' !== $level ) ? 'lock_release_failed' : $begin;
+			return 'released' !== self::release_advisory_lock( $level_id ) ? 'lock_release_failed' : $begin;
 		}
 		$pre   = self::preflight( $level_id, $object_id, $object_type, true );
 		$posts = $wpdb->get_col(
@@ -642,7 +537,6 @@ class PMPro_Level_Deletion_Coordinator {
 				self::control_transaction( 'rollback' );
 			}
 			self::disarm_shutdown_guard();
-			self::release_state_locks();
 			$u = PMPro_Level_Cleanup::unlink_shared_level( $object_id, $level_id );
 			self::invalidate_deletion_caches( $level_id, $posts );
 			self::release_advisory_lock( $level_id );
@@ -684,10 +578,6 @@ class PMPro_Level_Deletion_Coordinator {
 				$wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $level_id ) ) ? 'cleanup_failed' : 'conflict'
 			);
 		}
-		$pairs = self::remove_state_pairs( $level_id );
-		if ( 'ok' !== $pairs ) {
-			return self::fail_delete( $level_id, $posts, $pairs );
-		}
 		$cm = self::control_transaction( 'commit' );
 		if ( 'commit_failed' === $cm ) {
 			return self::fail_delete( $level_id, $posts, $cm );
@@ -706,8 +596,7 @@ class PMPro_Level_Deletion_Coordinator {
 		self::disarm_shutdown_guard();
 		self::restore_deletion_listener();
 		self::invalidate_deletion_caches( $level_id, $posts );
-		$objects = self::release_state_locks();
-		if ( 'released' !== $objects || 'released' !== self::release_advisory_lock( $level_id ) ) {
+		if ( 'released' !== self::release_advisory_lock( $level_id ) ) {
 			return 'committed_with_warning';
 		}
 		try {
@@ -742,7 +631,6 @@ class PMPro_Level_Deletion_Coordinator {
 		self::disarm_shutdown_guard();
 		self::restore_deletion_listener();
 		self::invalidate_deletion_caches( $level_id, $posts );
-		$objects = self::release_state_locks();
-		return ( 'released' !== $objects || 'released' !== self::release_advisory_lock( $level_id ) ) ? 'lock_release_failed' : $code;
+		return 'released' !== self::release_advisory_lock( $level_id ) ? 'lock_release_failed' : $code;
 	}
 }

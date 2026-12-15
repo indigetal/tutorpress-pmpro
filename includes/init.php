@@ -168,7 +168,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 		require_once $this->path . 'includes/utilities/class-pmpro-level-deletion-guard.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-deletion-coordinator.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-removal-state.php';
-		require_once $this->path . 'includes/utilities/class-pmpro-level-removal-coordinator.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-resolver.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-sale-rule.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-removal.php';
