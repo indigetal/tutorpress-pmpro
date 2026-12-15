@@ -280,9 +280,6 @@ try {
 	$levels[] = $p1; $levels[] = $p2; $levels[] = $p3;
 	$stored = array_map( 'intval', (array) get_post_meta( $refresh, '_tutorpress_pmpro_levels', true ) );
 	tutorpress_pmpro_lds_assert( $p1 && $p2 && $p3 && array( $p1, $p2, $p3 ) === $stored, 'course-refresh-order' );
-	$state = '\\TUTORPRESS_PMPRO\\PMPro_Level_Removal_State';
-	update_post_meta( $refresh, $state::META_KEY, array( 'version' => 1, 'levels' => array( (int) $p1 => array( 'state' => 'retired', 'kind' => 'one_time' ) ), 'blocked_kinds' => array( 'one_time' ), 'removed_restriction' => false ) );
-	$state::invalidate_object( $refresh );
 	$gid = (int) get_post_meta( $refresh, '_tutorpress_pmpro_group_id', true );
 	if ( $gid ) { $groups[] = $gid; }
 	$req = new WP_REST_Request( 'PUT', '/tutorpress/v1/courses/' . $refresh . '/subscriptions/sort' );
@@ -363,10 +360,6 @@ try {
 	tutorpress_pmpro_lds_assert( $invalid === (int) wp_insert_post( array( 'import_id' => $invalid, 'post_type' => 'courses', 'post_status' => 'publish', 'post_title' => 'es6-' . $invalid, 'post_author' => 1 ) ), 'course-invalid-state-post' );
 	$posts[] = $invalid;
 	update_post_meta( $invalid, '_tutorpress_pmpro_levels', $preset );
-	update_post_meta( $invalid, $state::META_KEY, array( 'version' => 1, 'levels' => array( (int) $held => array( 'state' => 'retired', 'kind' => 'one_time' ) ), 'blocked_kinds' => array( 'one_time' ), 'removed_restriction' => false ) );
-	add_post_meta( $invalid, $state::META_KEY, array( 'version' => 2 ), false );
-	wp_cache_delete( $invalid, 'post_meta' );
-	$state::invalidate_object( $invalid );
 	$wpdb->insert( $wpdb->pmpro_memberships_pages, array( 'membership_id' => $held, 'page_id' => $invalid ) );
 	$pages_before = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $held, $invalid ) );
 	$own_sort_ids( $invalid );
@@ -399,8 +392,6 @@ try {
 	$levels[] = $r1; $levels[] = $r2; $levels[] = $r3;
 	$stored = array_map( 'intval', (array) get_post_meta( $retired, '_tutorpress_pmpro_levels', true ) );
 	tutorpress_pmpro_lds_assert( $r1 && $r2 && $r3 && array( $r1, $r2, $r3 ) === $stored, 'course-retired-order' );
-	update_post_meta( $retired, $state::META_KEY, array( 'version' => 1, 'levels' => array( (int) $r1 => array( 'state' => 'retired', 'kind' => 'one_time' ) ), 'blocked_kinds' => array( 'one_time' ), 'removed_restriction' => false ) );
-	$state::invalidate_object( $retired );
 	$gid = (int) get_post_meta( $retired, '_tutorpress_pmpro_group_id', true );
 	if ( $gid ) { $groups[] = $gid; }
 	$pages_before = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $r1, $retired ) );

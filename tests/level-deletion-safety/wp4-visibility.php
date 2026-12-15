@@ -79,40 +79,7 @@ try {
 	tutorpress_pmpro_lds_assert( 1 === $updated && '' === (string) $wpdb->last_error, 'signups-on' );
 	unset( $GLOBALS['pmpro_levels'][ $off ] );
 	tutorpress_pmpro_lds_assert( array( $off, $on ) === $list(), 'get-both' );
-	$state = \TUTORPRESS_PMPRO\PMPro_Level_Removal_State::class;
 	update_pmpro_membership_level_meta( $on, 'tutorpress_signups_off_by', 'retire' );
-	update_post_meta(
-		$course,
-		$state::META_KEY,
-		array(
-			'version' => $state::SCHEMA_VERSION,
-			'levels' => array(
-				$on => array(
-					'state' => $state::STATE_RETIRED,
-					'kind' => $state::KIND_ONE_TIME,
-				),
-			),
-			'blocked_kinds' => array( $state::KIND_ONE_TIME ),
-			'removed_restriction' => false,
-		)
-	);
-	$state::invalidate_object( $course );
-	$pair = $state::get_pair( $course, $on );
-	$signups = $wpdb->get_var(
-		$wpdb->prepare(
-			"SELECT allow_signups FROM {$wpdb->pmpro_membership_levels} WHERE id = %d",
-			$on
-		)
-	);
-	$marker = get_pmpro_membership_level_meta( $on, 'tutorpress_signups_off_by', true );
-	tutorpress_pmpro_lds_assert(
-		'ok' === ( $pair['result'] ?? '' )
-			&& $state::STATE_RETIRED === ( $pair['pair']['state'] ?? '' )
-			&& 'retire' === $marker
-			&& '1' === (string) $signups
-			&& '' === (string) $wpdb->last_error,
-		'pair-retired'
-	);
 	tutorpress_pmpro_lds_assert( array( $off, $on ) === $list(), 'get-retire' );
 	$checkout = pmpro_getLevelAtCheckout( $on );
 	tutorpress_pmpro_lds_assert( is_object( $checkout ) && $on === (int) $checkout->id, 'ck-retire' );

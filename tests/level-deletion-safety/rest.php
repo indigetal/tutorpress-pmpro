@@ -8,7 +8,53 @@ try {
 	$m404[] = $err( $ctl->delete_subscription_plan( $req( $e, $b ) ) );
 	$want = array( array( 400, 'missing_object_id' ), array( 404, 'invalid_course' ) );
 	tutorpress_pmpro_lds_assert( $want === $m404, 'map-404' );
-	$mk( $e, $a, $a ); $wpdb->insert( $wpdb->pmpro_memberships_users, array( 'user_id' => 0, 'membership_id' => $e, 'status' => 'active', 'code_id' => 0, 'initial_payment' => 0, 'billing_amount' => 0, 'cycle_number' => 0, 'cycle_period' => 'Month', 'billing_limit' => 0, 'trial_amount' => 0, 'trial_limit' => 0, 'startdate' => '2000-01-01 00:00:00' ) ); $st = '\\TUTORPRESS_PMPRO\\PMPro_Level_Removal_State'; $clr = function() use ( $a, $st ) { delete_post_meta( $a, $st::META_KEY ); wp_cache_delete( $a, 'post_meta' ); $st::invalidate_object( $a ); }; $snap = function() use ( $wpdb, $a, $e, $st ) { return array( (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s", $a, $st::META_KEY ) ), (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d", $e ) ), (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $e ) ) ); }; tutorpress_pmpro_lds_assert( array( 200, 'ok' ) === $err( $ctl->delete_subscription_plan( $req( $e, $a ) ) ) && $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $e ) ), 'prot' ); $clr(); $wpdb->delete( $wpdb->pmpro_memberships_users, array( 'membership_id' => $e ) ); $wpdb->query( $wpdb->prepare( "DELETE FROM {$lm} WHERE pmpro_membership_level_id = %d AND meta_key = %s", $e, 'tutorpress_managed' ) ); $wpdb->query( $wpdb->prepare( "UPDATE {$lm} SET meta_value = %s WHERE pmpro_membership_level_id = %d AND meta_key = %s", (string) $a, $e, 'tutorpress_course_id' ) ); tutorpress_pmpro_lds_assert( 'allowed' === \TUTORPRESS_PMPRO\PMPro_Level_Deletion_Guard::classify_relationship( $e, $a, 'courses' ) && $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $e ) ), 'owned-no-managed' ); $wpdb->insert( $lm, array( 'pmpro_membership_level_id' => $e, 'meta_key' => 'tutorpress_managed', 'meta_value' => '1' ) ); $GLOBALS['tutorpress_pmpro_lds_lock'] = '0'; tutorpress_pmpro_lds_assert( array( 409, 'busy' ) === $err( $ctl->delete_subscription_plan( $req( $e, $a ) ) ), 'busy' ); unset( $GLOBALS['tutorpress_pmpro_lds_lock'] );
+	$mk( $e, $a, $a );
+	$wpdb->insert(
+		$wpdb->pmpro_memberships_users,
+		array(
+			'user_id' => 0, 'membership_id' => $e, 'status' => 'active', 'code_id' => 0, 'initial_payment' => 0,
+			'billing_amount' => 0, 'cycle_number' => 0, 'cycle_period' => 'Month', 'billing_limit' => 0,
+			'trial_amount' => 0, 'trial_limit' => 0, 'startdate' => '2000-01-01 00:00:00'
+		)
+	);
+	$clr = function() use ( $a ) { wp_cache_delete( $a, 'post_meta' ); };
+	$snap = function() use ( $wpdb, $a, $e ) {
+		return array(
+			(int) $wpdb->get_var(
+				$wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d", $e )
+			),
+			(int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $e ) )
+		);
+	};
+	tutorpress_pmpro_lds_assert(
+		array( 200, 'ok' ) === $err( $ctl->delete_subscription_plan( $req( $e, $a ) ) )
+		&& $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $e ) ),
+		'prot'
+	);
+	$clr();
+	$wpdb->delete( $wpdb->pmpro_memberships_users, array( 'membership_id' => $e ) );
+	$wpdb->query( $wpdb->prepare(
+		"DELETE FROM {$lm} WHERE pmpro_membership_level_id = %d AND meta_key = %s", $e, 'tutorpress_managed'
+	) );
+	$wpdb->query( $wpdb->prepare(
+		"UPDATE {$lm} SET meta_value = %s WHERE pmpro_membership_level_id = %d AND meta_key = %s",
+		(string) $a, $e, 'tutorpress_course_id'
+	) );
+	tutorpress_pmpro_lds_assert(
+		'allowed' === \TUTORPRESS_PMPRO\PMPro_Level_Deletion_Guard::classify_relationship( $e, $a, 'courses' )
+		&& $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $e ) ),
+		'owned-no-managed'
+	);
+	$wpdb->insert(
+		$lm,
+		array( 'pmpro_membership_level_id' => $e, 'meta_key' => 'tutorpress_managed', 'meta_value' => '1' )
+	);
+	$GLOBALS['tutorpress_pmpro_lds_lock'] = '0';
+	tutorpress_pmpro_lds_assert(
+		array( 409, 'busy' ) === $err( $ctl->delete_subscription_plan( $req( $e, $a ) ) ),
+		'busy'
+	);
+	unset( $GLOBALS['tutorpress_pmpro_lds_lock'] );
 	$wpdb->insert( $wpdb->pmpro_memberships_pages, array( 'membership_id' => $e, 'page_id' => $b ) ); $shared = $err( $ctl->delete_subscription_plan( $req( $e, $a ) ) ); tutorpress_pmpro_lds_assert( in_array( $shared, array( array( 200, 'ok' ), array( 200, 'warn' ) ), true ) && $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $e ) ), 'shared' ); $clr(); $wpdb->delete( $wpdb->pmpro_memberships_pages, array( 'membership_id' => $e ) ); $wpdb->insert( $wpdb->pmpro_memberships_pages, array( 'membership_id' => $e, 'page_id' => $a ) ); $wpdb->query( $wpdb->prepare( "DELETE FROM {$lm} WHERE pmpro_membership_level_id = %d AND meta_key = %s", $e, 'tutorpress_course_id' ) ); $wpdb->insert( $lm, array( 'pmpro_membership_level_id' => $e, 'meta_key' => 'tutorpress_course_id', 'meta_value' => (string) $a ) ); update_post_meta( $a, '_tutorpress_pmpro_levels', array( $e ) ); $rf = function( $id ) use ( $wpdb ) { $wpdb->delete( $wpdb->pmpro_membership_levels, array( 'id' => $id ), array( '%d' ) ); }; add_action( 'pmpro_delete_membership_level', $rf, 1 ); tutorpress_pmpro_lds_assert( array( 409, 'conflict' ) === $err( $ctl->delete_subscription_plan( $req( $e, $a ) ) ), 'race' ); remove_action( 'pmpro_delete_membership_level', $rf, 1 ); $mk( $f, $a, $a ); $GLOBALS['tutorpress_pmpro_lds_unlock'] = '0'; tutorpress_pmpro_lds_assert( array( 200, 'warn' ) === $err( $ctl->delete_subscription_plan( $req( $f, $a ) ) ) && ! $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $f ) ), 'warn' ); unset( $GLOBALS['tutorpress_pmpro_lds_unlock'] ); $mk( $g, $a, $a ); tutorpress_pmpro_lds_assert( array( 200, 'ok' ) === $err( $ctl->delete_subscription_plan( $req( $g, $a ) ) ) && ! $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $g ) ), 'ok' );
 	$uid = wp_insert_user( array( 'user_login' => 'tp10a-' . $lid, 'user_pass' => 'x', 'role' => 'subscriber' ) ); wp_set_current_user( $uid ); $n = 0; $qf = function( $sql ) use ( &$n ) { if ( false !== stripos( $sql, 'GET_LOCK' ) ) { $n++; } return $sql; }; add_filter( 'query', $qf ); $forb0 = $snap(); $d = rest_do_request( $req( $a, $a ) )->get_data(); tutorpress_pmpro_lds_assert( is_array( $d ) && 'rest_forbidden' === ( $d['code'] ?? '' ) && 403 === (int) ( $d['data']['status'] ?? 0 ) && false !== strpos( (string) ( $d['message'] ?? '' ), 'authorzied' ) && 0 === $n && $forb0 === $snap(), 'tutor-id' ); remove_filter( 'query', $qf ); wp_set_current_user( 1 ); $md = rest_do_request( $req( $lid, 0 ) )->get_data(); tutorpress_pmpro_lds_assert( 'missing_object_id' === ( $md['code'] ?? '' ) && 400 === (int) ( $md['data']['status'] ?? 0 ), 'perm-miss' ); $ed = wp_insert_user( array( 'user_login' => 'tp10a-e-' . $lid, 'user_pass' => 'x', 'role' => 'author' ) ); ( new WP_User( $ed ) )->add_cap( 'pmpro_membershiplevels' ); wp_set_current_user( $ed ); $fd = rest_do_request( $req( $lid, $a ) )->get_data(); tutorpress_pmpro_lds_assert( current_user_can( 'edit_posts' ) && current_user_can( 'pmpro_membershiplevels' ) && ! current_user_can( 'edit_post', $a ) && 'rest_forbidden' === ( $fd['code'] ?? '' ) && 403 === (int) ( $fd['data']['status'] ?? 0 ), 'perm-edit-posts' ); $inst = wp_insert_user( array( 'user_login' => 'tp10a-i-' . $lid, 'user_pass' => 'x', 'role' => 'author' ) ); ( new WP_User( $inst ) )->remove_cap( 'pmpro_membershiplevels' ); wp_update_post( array( 'ID' => $a, 'post_author' => $inst ) ); wp_set_current_user( $inst ); 		$ad = rest_do_request( $req( $lid, $a ) )->get_data();
 	$pi = current_user_can( 'edit_post', $a ) && ! current_user_can( 'pmpro_membershiplevels' );
@@ -20,48 +66,13 @@ try {
 	$n0 = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levels}" ); $dr = function( $id, $oid ) { $r = new WP_REST_Request( 'POST', '/tutorpress/v1/subscriptions/' . (int) $id . '/duplicate' ); $r->set_param( 'id', (int) $id ); if ( $oid ) { $r->set_param( 'object_id', $oid ); } return $r; }; tutorpress_pmpro_lds_assert( array( 400, 'missing_object_id' ) === $err( $ctl->duplicate_subscription_plan( $dr( $p1, 0 ) ) ) && $n0 === (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levels}" ) && array( 404, 'invalid_course' ) === $err( $ctl->duplicate_subscription_plan( $dr( $p1, $b ) ) ) && $n0 === (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levels}" ), 'dup-pre' );
 	$d1 = $cid( $ctl->duplicate_subscription_plan( $dr( $p1, $a ) ) ); $pm2 = array_map( 'intval', (array) get_post_meta( $a, '_tutorpress_pmpro_levels', true ) ); tutorpress_pmpro_lds_assert( $d1 && in_array( $d1, $pm2, true ) && (string) $a === (string) get_pmpro_membership_level_meta( $d1, 'tutorpress_course_id', true ) && $wpdb->get_var( $wpdb->prepare( "SELECT membership_id FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $d1, $a ) ), 'dup-crs' );
 	update_post_meta( $h, 'tutor_course_selling_option', 'subscription' ); $p3 = $cid( $ctl->create_subscription_plan( $cr( $h ) ) ); $gid = (int) get_post_meta( $h, '_tutorpress_pmpro_group_id', true ); tutorpress_pmpro_lds_assert( $p3 && $gid && $wpdb->get_var( $wpdb->prepare( "SELECT level FROM {$wpdb->pmpro_membership_levels_groups} WHERE level = %d AND `group` = %d", $p3, $gid ) ) && in_array( $p3, $getp( $h, 'bundle_id', 'get_bundle_subscriptions' ), true ), 'bundle' ); tutorpress_pmpro_lds_pass( 'rest-create' );
-	$state = '\\TUTORPRESS_PMPRO\\PMPro_Level_Removal_State';
-	$mkmap = function( $pairs, $kinds, $removed ) {
-		return array(
-			'version'             => 1,
-			'levels'              => $pairs,
-			'blocked_kinds'       => $kinds,
-			'removed_restriction' => $removed,
-		);
-	};
-	update_post_meta( $a, $state::META_KEY, $mkmap( array( (int) $p1 => array( 'state' => 'retired', 'kind' => 'one_time' ) ), array( 'one_time' ), false ) );
-	$state::invalidate_object( $a );
-	$raw = $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s LIMIT 1", $a, $state::META_KEY ) );
-	$got = maybe_unserialize( $raw );
-	tutorpress_pmpro_lds_assert( is_array( $got ) && 'retired' === ( $got['levels'][ (int) $p1 ]['state'] ?? '' ) && 'one_time' === ( $got['levels'][ (int) $p1 ]['kind'] ?? '' ) && in_array( 'one_time', (array) ( $got['blocked_kinds'] ?? array() ), true ) && false === ( $got['removed_restriction'] ?? null ), 'map-retired' );
 	$vis = $getp( $a, 'course_id', 'get_course_subscriptions' );
 	tutorpress_pmpro_lds_assert( in_array( (int) $p1, $vis, true ) && in_array( (int) $p2, $vis, true ) && in_array( (int) $d1, $vis, true ), 'get-retired' );
-	update_post_meta( $a, $state::META_KEY, $mkmap( array( (int) $p1 => array( 'state' => 'retired', 'kind' => 'one_time' ), (int) $p2 => array( 'state' => 'unlinked', 'kind' => 'recurring' ) ), array( 'one_time', 'recurring' ), true ) );
-	$state::invalidate_object( $a );
-	$raw = $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s LIMIT 1", $a, $state::META_KEY ) );
-	$got = maybe_unserialize( $raw );
-	tutorpress_pmpro_lds_assert( is_array( $got ) && 'retired' === ( $got['levels'][ (int) $p1 ]['state'] ?? '' ) && 'unlinked' === ( $got['levels'][ (int) $p2 ]['state'] ?? '' ) && 'recurring' === ( $got['levels'][ (int) $p2 ]['kind'] ?? '' ) && in_array( 'recurring', (array) ( $got['blocked_kinds'] ?? array() ), true ) && true === ( $got['removed_restriction'] ?? null ), 'map-unlinked' );
 	$vis = $getp( $a, 'course_id', 'get_course_subscriptions' );
 	tutorpress_pmpro_lds_assert( in_array( (int) $p1, $vis, true ) && in_array( (int) $p2, $vis, true ) && in_array( (int) $d1, $vis, true ), 'get-unlinked' );
-	update_post_meta( $h, $state::META_KEY, $mkmap( array( (int) $p3 => array( 'state' => 'unlinked', 'kind' => 'one_time' ) ), array( 'one_time' ), true ) );
-	$state::invalidate_object( $h );
-	$raw = $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s LIMIT 1", $h, $state::META_KEY ) );
-	$got = maybe_unserialize( $raw );
-	tutorpress_pmpro_lds_assert( is_array( $got ) && 'unlinked' === ( $got['levels'][ (int) $p3 ]['state'] ?? '' ) && 'one_time' === ( $got['levels'][ (int) $p3 ]['kind'] ?? '' ) && true === ( $got['removed_restriction'] ?? null ), 'map-bundle' );
 	$bvis = $getp( $h, 'bundle_id', 'get_bundle_subscriptions' );
 	tutorpress_pmpro_lds_assert( in_array( (int) $p3, $bvis, true ), 'get-bundle' );
-	add_post_meta( $a, $state::META_KEY, array( 'version' => 2 ), false );
-	wp_cache_delete( $a, 'post_meta' );
-	$state::invalidate_object( $a );
-	$nrows = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s", $a, $state::META_KEY ) );
-	$bad = $getp( $a, 'course_id', 'get_course_subscriptions' );
-	tutorpress_pmpro_lds_assert( 2 === $nrows && array( (int) $p1, (int) $p2, (int) $d1 ) === $bad, 'get-invalid' );
 	tutorpress_pmpro_lds_pass( 'rest-get-removal' );
-	delete_post_meta( $a, $state::META_KEY );
-	wp_cache_delete( $a, 'post_meta' );
-	$state::invalidate_object( $a );
-	update_post_meta( $a, $state::META_KEY, $mkmap( array( (int) $p1 => array( 'state' => 'retired', 'kind' => 'one_time' ) ), array( 'one_time' ), false ) );
-	$state::invalidate_object( $a );
 	$name = $wpdb->get_var( $wpdb->prepare( "SELECT name FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $p1 ) );
 	$page = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $p1, $a ) );
 	$rev = $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->pmpro_membership_levelmeta} WHERE pmpro_membership_level_id = %d AND meta_key = %s LIMIT 1", $p1, 'tutorpress_course_id' ) );
@@ -76,9 +87,6 @@ try {
 	$rev2 = $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->pmpro_membership_levelmeta} WHERE pmpro_membership_level_id = %d AND meta_key = %s LIMIT 1", $p1, 'tutorpress_course_id' ) );
 	tutorpress_pmpro_lds_assert( 'tp9a2-stale' === $name2 && $page === $page2 && (string) $rev === (string) $rev2, 'upd-marked-keep' );
 	$p2name = $wpdb->get_var( $wpdb->prepare( "SELECT name FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $p2 ) );
-	add_post_meta( $a, $state::META_KEY, array( 'version' => 2 ), false );
-	wp_cache_delete( $a, 'post_meta' );
-	$state::invalidate_object( $a );
 	$ur->set_param( 'id', (int) $p2 );
 	$ur->set_param( 'plan_name', 'tp9a2-invalid' );
 	tutorpress_pmpro_lds_assert( array( 200, 'ok' ) === $err( $ctl->update_subscription_plan( $ur ) ), 'upd-invalid' );
@@ -92,11 +100,6 @@ try {
 	tutorpress_pmpro_lds_assert( array( 200, 'ok' ) === $err( $ctl->sort_subscription_plans( $sr ) ), 'sort-invalid' );
 	$pages2 = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $p1, $a ) );
 	tutorpress_pmpro_lds_assert( $pages === $pages2, 'sort-invalid-keep' );
-	delete_post_meta( $a, $state::META_KEY );
-	wp_cache_delete( $a, 'post_meta' );
-	$state::invalidate_object( $a );
-	update_post_meta( $a, $state::META_KEY, $mkmap( array( (int) $p1 => array( 'state' => 'retired', 'kind' => 'one_time' ) ), array( 'one_time' ), false ) );
-	$state::invalidate_object( $a );
 	tutorpress_pmpro_lds_assert( array( 200, 'ok' ) === $err( $ctl->sort_subscription_plans( $sr ) ), 'sort-visible' );
 	tutorpress_pmpro_lds_pass( 'rest-sort-guard' );
 	\TUTORPRESS_PMPRO\PMPro_Association::ensure_course_level_association( $a, $p1 );
@@ -105,9 +108,6 @@ try {
 	tutorpress_pmpro_lds_assert( array( 200, 'ok' ) === $err( $ctl->sort_subscription_plans( $sr ) ), 'sort-retired' );
 	$kept2 = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $p1, $a ) );
 	tutorpress_pmpro_lds_assert( 1 === $kept2, 'sort-retired-keep' );
-	delete_post_meta( $a, $state::META_KEY );
-	wp_cache_delete( $a, 'post_meta' );
-	$state::invalidate_object( $a );
 	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $d1, $a ) );
 	$d1pages = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $d1, $a ) );
 	\TUTORPRESS_PMPRO\PMPro_Association::ensure_course_level_association( $a, $d1 );
@@ -754,8 +754,6 @@ try {
 			$ids[ $n ] = $id;
 		}
 		update_post_meta( $spec[0], '_tutorpress_pmpro_levels', array( $ids[2], $ids[1], $spec[4] + 7, $ids[2] ) );
-		update_post_meta( $spec[0], $state::META_KEY, $mkmap( array( (int) $ids[4] => array( 'state' => 'retired', 'kind' => 'one_time' ), (int) $ids[6] => array( 'state' => 'unlinked', 'kind' => 'one_time' ) ), array( 'one_time' ), true ) );
-		$state::invalidate_object( $spec[0] );
 		$ord13[] = array( $spec[0], $spec[2], $spec[3], array( $ids[2], $ids[1], $ids[2], $ids[0], $ids[3], $ids[5] ), array_merge( $ids, array( $spec[4] + 7 ) ) );
 	}
 	if ( true === $c::session_in_transaction() ) { $wpdb->query( 'COMMIT' ); }

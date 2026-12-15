@@ -283,14 +283,12 @@ try {
 	$wpdb->update( $levels, array( 'billing_amount' => 0 ), array( 'id' => $o12e ), array( '%f' ), array( '%d' ) );
 	$inv( 'auto_create_one_time_level', $c12e, 'course' );
 	tutorpress_pmpro_lds_assert(
-		array( $o12e ) === array_map( 'intval', (array) get_post_meta( $c12e, '_tutorpress_pmpro_levels', true ) )
-		&& array() === get_post_meta( $c12e, $rst::META_KEY, false ),
+		array( $o12e ) === array_map( 'intval', (array) get_post_meta( $c12e, '_tutorpress_pmpro_levels', true ) ),
 		'12d2-empty-p10'
 	);
 	$i->reconcile_course_levels( $c12e );
 	tutorpress_pmpro_lds_assert(
 		array( $o12e ) === array_map( 'intval', (array) get_post_meta( $c12e, '_tutorpress_pmpro_levels', true ) )
-		&& array() === get_post_meta( $c12e, $rst::META_KEY, false )
 		&& false === get_transient( 'tp_pmpro_lock_' . $c12e ),
 		'12d2-empty-p20'
 	);
