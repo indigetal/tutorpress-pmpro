@@ -27,6 +27,11 @@ function tpwp4_action( $id ) {
 	tutorpress_pmpro_lds_assert( (int) $id > 0, 'action' );
 	$GLOBALS['tpwp4']['actions'][] = (int) $id; return (int) $id;
 }
+function tpwp4_enrol( $uid, $cid ) {
+	$id = (int) wp_insert_post( array( 'post_type' => 'tutor_enrolled', 'post_status' => 'completed',
+		'post_parent' => (int) $cid, 'post_author' => (int) $uid, 'post_title' => 'tpwp4-enrol-' . $cid ) );
+	tutorpress_pmpro_lds_assert( $id > 0, 'enrol-' . $cid ); $GLOBALS['tpwp4']['posts'][] = $id; return $id;
+}
 function tpwp4_drop_held() {
 	global $wpdb; $b = $GLOBALS['tpwp4'];
 	foreach ( $b['actions'] as $id ) { \ActionScheduler::store()->delete_action( (int) $id ); }

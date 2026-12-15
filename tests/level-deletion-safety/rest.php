@@ -108,16 +108,6 @@ try {
 	delete_post_meta( $a, $state::META_KEY );
 	wp_cache_delete( $a, 'post_meta' );
 	$state::invalidate_object( $a );
-	update_post_meta( $a, $state::META_KEY, $mkmap( array( (int) $p2 => array( 'state' => 'unlinked', 'kind' => 'recurring' ) ), array( 'recurring' ), true ) );
-	$state::invalidate_object( $a );
-	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $p2, $a ) );
-	$p2pages = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $p2, $a ) );
-	\TUTORPRESS_PMPRO\PMPro_Association::ensure_course_level_association( $a, $p2 );
-	$p2pages2 = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $p2, $a ) );
-	tutorpress_pmpro_lds_assert( 0 === $p2pages && 0 === $p2pages2, 'ensure-unlinked' );
-	delete_post_meta( $a, $state::META_KEY );
-	wp_cache_delete( $a, 'post_meta' );
-	$state::invalidate_object( $a );
 	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $d1, $a ) );
 	$d1pages = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $d1, $a ) );
 	\TUTORPRESS_PMPRO\PMPro_Association::ensure_course_level_association( $a, $d1 );

@@ -745,59 +745,6 @@ class Enrollment_Handler {
 	}
 
 	/**
-	 * Whether an exact object/level pair is retired or unlinked.
-	 *
-	 * Drop a pair when the read is invalid_state, or when the read is ok, the
-	 * pair is an array, and its state is retired or unlinked. An ok null pair
-	 * is legacy no-state and stays mapped. Any other non-ok read stays mapped.
-	 *
-	 * @since 1.0.9
-	 *
-	 * @param int $object_id Course or bundle post ID.
-	 * @param int $level_id  PMPro membership level ID.
-	 * @return bool True when enrollment mapping must skip this pair.
-	 */
-	private function object_pair_is_marked( $object_id, $level_id ) {
-		$read = \TUTORPRESS_PMPRO\PMPro_Level_Removal_State::get_pair( $object_id, $level_id );
-		if ( 'invalid_state' === $read['result'] ) {
-			return true;
-		}
-		if ( 'ok' !== $read['result'] || ! is_array( $read['pair'] ?? null ) ) {
-			return false;
-		}
-		return \TUTORPRESS_PMPRO\PMPro_Level_Removal_State::STATE_RETIRED === $read['pair']['state']
-			|| \TUTORPRESS_PMPRO\PMPro_Level_Removal_State::STATE_UNLINKED === $read['pair']['state'];
-	}
-
-	/**
-	 * Course IDs from object/level rows that are not retired or unlinked.
-	 *
-	 * Identical object/level pairs are ignored after the first row.
-	 *
-	 * @since 1.0.9
-	 *
-	 * @param array<int, object>|null $rows Rows with object_id and level_id properties.
-	 * @return int[] Course IDs to keep.
-	 */
-	private function unmarked_course_ids_from_pairs( $rows ) {
-		$ids  = array();
-		$seen = array();
-		if ( ! is_array( $rows ) ) {
-			return $ids;
-		}
-		foreach ( $rows as $row ) {
-			$object_id = isset( $row->object_id ) ? (int) $row->object_id : 0;
-			$level_id  = isset( $row->level_id ) ? (int) $row->level_id : 0;
-			if ( $object_id <= 0 || $level_id <= 0 || isset( $seen[ $object_id . ':' . $level_id ] ) || $this->object_pair_is_marked( $object_id, $level_id ) ) {
-				continue;
-			}
-			$seen[ $object_id . ':' . $level_id ] = true;
-			$ids[]                                = $object_id;
-		}
-		return $ids;
-	}
-
-	/**
 	 * Get all courses mapped to a set of PMPro membership levels.
 	 *
 	 * Uses lookup strategies:
@@ -852,7 +799,8 @@ class Enrollment_Handler {
 			$params = array_merge( array( $sql ), $level_ids, array( $post_type ) );
 			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- dynamic placeholders handled via call_user_func_array
 			$page_rows  = $wpdb->get_results( call_user_func_array( array( $wpdb, 'prepare' ), $params ) );
-			$course_ids = array_merge( $course_ids, $this->unmarked_course_ids_from_pairs( $page_rows ) );
+			$page_ids   = array_unique( array_filter( array_map( 'intval', wp_list_pluck( (array) $page_rows, 'object_id' ) ) ) );
+			$course_ids = array_merge( $course_ids, $page_ids );
 		}
 
 		// Secondary: Reverse meta lookup (tutorpress_course_id) for course-specific levels
@@ -868,7 +816,7 @@ class Enrollment_Handler {
 			$params = array_merge( array( $sql ), $level_ids );
 			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- dynamic placeholders handled via call_user_func_array
 			$reverse_rows       = $wpdb->get_results( call_user_func_array( array( $wpdb, 'prepare' ), $params ) );
-			$reverse_course_ids = $this->unmarked_course_ids_from_pairs( $reverse_rows );
+			$reverse_course_ids = array_unique( array_filter( array_map( 'intval', wp_list_pluck( (array) $reverse_rows, 'object_id' ) ) ) );
 			if ( is_array( $reverse_course_ids ) && ! empty( $reverse_course_ids ) ) {
 				// Verify these are valid published courses
 				$valid_courses = get_posts( array(
@@ -896,7 +844,7 @@ class Enrollment_Handler {
 			$params = array_merge( array( $sql ), $level_ids );
 			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- dynamic placeholders handled via call_user_func_array
 			$bundle_rows = $wpdb->get_results( call_user_func_array( array( $wpdb, 'prepare' ), $params ) );
-			$bundle_ids  = $this->unmarked_course_ids_from_pairs( $bundle_rows );
+			$bundle_ids  = array_unique( array_filter( array_map( 'intval', wp_list_pluck( (array) $bundle_rows, 'object_id' ) ) ) );
 			
 			if ( is_array( $bundle_ids ) && ! empty( $bundle_ids ) ) {
 				foreach ( $bundle_ids as $bundle_id ) {
