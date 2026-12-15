@@ -8,6 +8,20 @@ $tutorpress_pmpro_lds_automatic_cleanup = function () use ( &$tutorpress_pmpro_l
 	delete_transient( 'tp_pmpro_lock_' . ( $lid + 39 ) );
 	global $wpdb; $r12_meta = array( 'pmpro_membership_level_id' => $lid + 31 );
 	$wpdb->delete( $wpdb->pmpro_membership_levelmeta, $r12_meta, array( '%d' ) );
+	$q12c = "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE name = %s";
+	$x12c = (int) $wpdb->get_var( $wpdb->prepare( $q12c, 'tp12c-' . ( $lid + 30 ) . ' (One-time)' ) );
+	$g12c = (int) get_post_meta( $lid + 30, '_tutorpress_pmpro_group_id', true );
+	$x12b = (int) $wpdb->get_var( $wpdb->prepare( $q12c, 'tp12b-' . ( $lid + 27 ) . ' (One-time)' ) );
+	$g12b = (int) get_post_meta( $lid + 27, '_tutorpress_pmpro_group_id', true );
+	foreach ( array_filter( array( $x12c, $x12b ) ) as $x12c ) {
+		$wpdb->delete( $wpdb->pmpro_membership_levelmeta, array( 'pmpro_membership_level_id' => $x12c ), array( '%d' ) );
+		$wpdb->delete( $wpdb->pmpro_memberships_pages, array( 'membership_id' => $x12c ), array( '%d' ) );
+		$wpdb->delete( $wpdb->pmpro_membership_levels_groups, array( 'level' => $x12c ), array( '%d' ) );
+		$wpdb->delete( $wpdb->pmpro_membership_levels, array( 'id' => $x12c ), array( '%d' ) );
+	}
+	foreach ( array_filter( array( $g12c, $g12b ) ) as $g12 ) {
+		$wpdb->delete( $wpdb->pmpro_groups, array( 'id' => $g12 ), array( '%d' ) );
+	}
 	if ( $p20fn ) { remove_action( 'tutorpress_pmpro_level_deletion_blocked', $p20fn ); } global $wpdb; foreach ( $GLOBALS['tutorpress_pmpro_lds_reg']['wpdb'] as $p => $v ) { $wpdb->$p = $v; } $c = '\\TUTORPRESS_PMPRO\\PMPro_Level_Deletion_Coordinator'; $c::disarm_shutdown_guard(); $c::restore_deletion_listener(); unset( $GLOBALS['tutorpress_pmpro_lds_lock'], $GLOBALS['tutorpress_pmpro_lds_unlock'], $GLOBALS['tutorpress_pmpro_lds_in_txn'], $GLOBALS['tutorpress_pmpro_lds_txn'], $GLOBALS['tutorpress_pmpro_lds_cache_false'] ); delete_transient( 'tp_pmpro_lock_' . $h ); delete_transient( 'tp_pmpro_lock_bundle_' . $h ); delete_transient( 'tp_pmpro_lock_bundle_' . ( $lid + 33 ) ); $hg = (int) get_post_meta( $h, '_tutorpress_pmpro_group_id', true ); $kg = (int) get_post_meta( $lid + 8, '_tutorpress_pmpro_group_id', true ); $ag = (int) get_post_meta( $a, '_tutorpress_pmpro_group_id', true ); delete_post_meta( $h, '_tutorpress_pmpro_levels' ); delete_post_meta( $h, 'tutor_course_selling_option' ); delete_post_meta( $h, '_tutor_course_price_type' ); delete_post_meta( $h, 'tutor_course_price' ); delete_post_meta( $h, '_tutorpress_pmpro_group_id' ); delete_post_meta( $lid + 8, '_tutor_course_price_type' ); delete_post_meta( $lid + 8, 'tutor_course_sale_price' ); delete_post_meta( $lid + 8, 'tutor_course_selling_option' ); delete_post_meta( $lid + 8, 'tutor_course_price' ); delete_post_meta( $lid + 8, '_tutorpress_pmpro_group_id' ); $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->pmpro_memberships_users} WHERE membership_id IN ( %d, %d, %d, %d, %d, %d, %d, %d, %d, %d )", $e, $lid + 13, $lid + 14, $lid + 15, $lid + 16, $lid + 17, $p10id, $p10bid, $p10nid, $lid + 26 ) ); $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->pmpro_membership_levels} WHERE id IN ( %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d )", $e, $g, $j, $lid + 12, $lid + 13, $lid + 14, $lid + 15, $lid + 16, $lid + 17, $nid, $nid2, $p10id, $p10bid, $lid + 18, $p10nid, $lid + 20, $lid + 21, $lid + 22, $lid + 24, $lid + 26, $lid + 28, $lid + 29, $lid + 31, $lid + 32, $lid + 34, $lid + 35, $lid + 38, $lid + 40, $lid + 41, $lid + 43, $lid + 44, $lid + 45, $lid + 46, $ns15, $vs15, $lid + 52 ) ); $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->pmpro_membership_levelmeta} WHERE pmpro_membership_level_id IN ( %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d )", $e, $g, $j, $lid + 12, $lid + 14, $lid + 15, $lid + 16, $lid + 17, $nid, $nid2, $p10id, $p10bid, $lid + 18, $p10nid, $lid + 28, $lid + 29, $lid + 32, $lid + 35, $lid + 38, $lid + 40, $lid + 46, $ns15, $vs15, $lid + 52 ) ); $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->pmpro_memberships_pages} WHERE page_id IN ( %d, %d, %d, %d, %d, %d, %d, %d, %d, %d )", $a, $h, $lid + 8, $lid + 27, $lid + 30, $lid + 37, $lid + 39, $lid + 49, $lid + 50, $lid + 51 ) ); $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->pmpro_groups} WHERE id IN ( %d, %d, %d, %d, %d, %d, %d )", $lid + 11, $hg, $kg, $ag, $lid + 36, $lid + 47, $lid + 48 ) ); $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->pmpro_membership_levels_groups} WHERE `group` IN ( %d, %d, %d, %d, %d, %d, %d )", $lid + 11, $hg, $kg, $ag, $lid + 36, $lid + 47, $lid + 48 ) ); tutorpress_pmpro_lds_cleanup();
 	if ( '' !== (string) $wpdb->last_error ) { $tutorpress_pmpro_lds_failed = true; }
 };
@@ -152,6 +166,7 @@ try {
 	tutorpress_pmpro_lds_unhook_p20_shutdown(); $ncap = count( $cap );
 	update_post_meta( $a, 'tutor_course_selling_option', 'one_time' ); update_post_meta( $a, 'tutor_course_price', 0 ); $wpdb->insert( $wpdb->pmpro_membership_levels, array( 'id' => $y, 'name' => 'tp14b3-' . $y, 'description' => '', 'confirmation' => '', 'initial_payment' => 0, 'billing_amount' => 5, 'cycle_number' => 1, 'cycle_period' => 'Month', 'billing_limit' => 0, 'trial_amount' => 0, 'trial_limit' => 0, 'allow_signups' => 0 ) ); $wpdb->insert( $wpdb->pmpro_memberships_pages, array( 'membership_id' => $y, 'page_id' => $a ) ); $wpdb->insert( $lm, array( 'pmpro_membership_level_id' => $y, 'meta_key' => 'tutorpress_managed', 'meta_value' => '1' ) ); $wpdb->insert( $lm, array( 'pmpro_membership_level_id' => $y, 'meta_key' => 'tutorpress_course_id', 'meta_value' => (string) $a ) ); update_post_meta( $a, '_tutorpress_pmpro_levels', array( $p10id, $y ) ); $inv( 'auto_create_one_time_level', $a, 'course' ); tutorpress_pmpro_lds_assert( (string) $y === (string) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $y ) ) && array( $p10id, $y ) === array_map( 'intval', (array) get_post_meta( $a, '_tutorpress_pmpro_levels', true ) ), 'price' );
 	update_post_meta( $a, 'tutor_course_price', 9 ); update_post_meta( $a, '_tutorpress_pmpro_levels', array( $e, $p10id ) ); $inv( 'auto_create_one_time_level', $a, 'course' ); tutorpress_pmpro_lds_assert( '1' !== (string) get_pmpro_membership_level_meta( $e, 'tutorpress_managed', true ) && array( $e, $p10id ) === array_map( 'intval', (array) get_post_meta( $a, '_tutorpress_pmpro_levels', true ) ) && (string) $p10id === (string) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $p10id ) ), 'no-adopt' );
+	update_pmpro_membership_level_meta( $p10id, 'tutorpress_signups_off_by', 'retire' );
 	update_post_meta( $a, '_tutorpress_pmpro_levels', array( $lid + 3 ) ); $inv( 'auto_create_one_time_level', $a, 'course' ); if ( '1' === (string) $wpdb->get_var( 'SELECT @@session.in_transaction' ) ) { $wpdb->query( 'COMMIT' ); } $diff = array_values( array_diff( array_map( 'intval', (array) get_post_meta( $a, '_tutorpress_pmpro_levels', true ) ), array( $lid + 3 ) ) ); $p10nid = (int) ( $diff[0] ?? 0 ); tutorpress_pmpro_lds_assert( $p10nid > 0 && in_array( $lid + 3, array_map( 'intval', (array) get_post_meta( $a, '_tutorpress_pmpro_levels', true ) ), true ) && (string) $a === (string) get_pmpro_membership_level_meta( $p10nid, 'tutorpress_course_id', true ) && (string) $a === (string) $wpdb->get_var( $wpdb->prepare( "SELECT page_id FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $p10nid, $a ) ) && 9.0 === (float) $wpdb->get_var( $wpdb->prepare( "SELECT initial_payment FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $p10nid ) ) && $ncap === count( $cap ), 'ot-p10' );
 	tutorpress_pmpro_lds_assert( false === strpos( $src, 'remove_associations_for_level' ) && false === strpos( $src, '$wpdb->delete' ) && false === strpos( $src, '$wpdb->update' ) && false === strpos( $src, '$wpdb->insert' ) && false !== strpos( $src, 'append_current_pmpro_level_meta' ) && false !== strpos( $src, 'update_one_time_survivor_level' ) && false !== strpos( $src, 'insert_one_time_level' ) && false !== strpos( $src, 'price_one_time_level' ) && false !== strpos( $src, 'classify_relationship' ) && false === strpos( $src, 'Deletion_Guard::evaluate' ) && false === strpos( $src, 'set_one_time_sale_pricing' ) && false === strpos( $src, 'set_one_time_bundle_pricing' ) && $ncap === count( $cap ), '14b3-src' );
 	tutorpress_pmpro_lds_pass( '14B3' );
@@ -211,7 +226,14 @@ try {
 	update_pmpro_membership_level_meta( $ot, 'tutorpress_signups_off_by', 'retire' );
 	$wpdb->update( $wpdb->pmpro_membership_levels, array( 'billing_amount' => -1 ), array( 'id' => $ot ), array( '%f' ), array( '%d' ) ); unset( $GLOBALS['pmpro_levels'][ $ot ] );
 	$inv( 'auto_create_one_time_level', $p2, 'course' );
-	tutorpress_pmpro_lds_assert( array( $rc, $ot ) === array_map( 'intval', (array) get_post_meta( $p2, '_tutorpress_pmpro_levels', true ) ) && -1.0 === (float) $wpdb->get_var( $wpdb->prepare( "SELECT billing_amount FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $ot ) ), '12b-tomb' );
+	$q12b = "SELECT id FROM {$levels} WHERE name = %s";
+	$k12b = array_map( 'intval', $wpdb->get_col( $wpdb->prepare( $q12b, get_the_title( $p2 ) . ' (One-time)' ) ) );
+	$m12b = array_map( 'intval', (array) get_post_meta( $p2, '_tutorpress_pmpro_levels', true ) );
+	tutorpress_pmpro_lds_assert(
+		1 === count( $k12b ) && array( $rc, $ot, $k12b[0] ) === $m12b
+		&& -1.0 === (float) $wpdb->get_var( $wpdb->prepare( $q_bill, $ot ) ),
+		'12b-tomb'
+	);
 	tutorpress_pmpro_lds_pass( '12B' );
 	$c12c = $lid + 30; $r12 = $lid + 31; $o12 = $lid + 32;
 	tutorpress_pmpro_lds_assert( $c12c === (int) wp_insert_post( array( 'import_id' => $c12c, 'post_type' => 'courses', 'post_status' => 'publish', 'post_title' => 'tp12c-' . $c12c ) ), '12c-post' ); $GLOBALS['tutorpress_pmpro_lds_reg']['posts'][] = $c12c; if ( '1' === (string) $wpdb->get_var( 'SELECT @@session.in_transaction' ) ) { $wpdb->query( 'COMMIT' ); }
@@ -227,10 +249,27 @@ try {
 	update_pmpro_membership_level_meta( $o12, 'tutorpress_signups_off_by', 'retire' );
 	$wpdb->update( $wpdb->pmpro_membership_levels, array( 'billing_amount' => -1, 'initial_payment' => 0 ), array( 'id' => $o12 ), array( '%f', '%f' ), array( '%d' ) ); unset( $GLOBALS['pmpro_levels'][ $o12 ] );
 	$i->reconcile_course_levels( $c12c );
-	tutorpress_pmpro_lds_assert( array( $r12, $o12 ) === array_map( 'intval', (array) get_post_meta( $c12c, '_tutorpress_pmpro_levels', true ) ) && -1.0 === (float) $wpdb->get_var( $wpdb->prepare( "SELECT billing_amount FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $o12 ) ) && 0 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levels} WHERE name = %s", get_the_title( $c12c ) . ' (One-time)' ) ), '12c-tomb' );
+	$m12c = function () use ( $c12c ) {
+		return array_map( 'intval', (array) get_post_meta( $c12c, '_tutorpress_pmpro_levels', true ) );
+	};
+	$q12c = "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE name = %s";
+	$x12c = function () use ( $wpdb, $q12c, $c12c ) {
+		return array_map( 'intval', $wpdb->get_col( $wpdb->prepare( $q12c, get_the_title( $c12c ) . ' (One-time)' ) ) );
+	};
+	$t12c = "SELECT billing_amount, initial_payment FROM {$wpdb->pmpro_membership_levels} WHERE id = %d";
+	$k12c = $x12c();
+	tutorpress_pmpro_lds_assert(
+		1 === count( $k12c ) && array( $r12, $o12, $k12c[0] ) === $m12c()
+		&& array( -1.0, 0.0 ) === array_map( 'floatval', (array) $wpdb->get_row( $wpdb->prepare( $t12c, $o12 ), ARRAY_N ) ),
+		'12c-tomb'
+	);
 	update_post_meta( $c12c, 'tutor_course_selling_option', 'both' );
 	$i->reconcile_course_levels( $c12c );
-	tutorpress_pmpro_lds_assert( array( $r12, $o12 ) === array_map( 'intval', (array) get_post_meta( $c12c, '_tutorpress_pmpro_levels', true ) ) && -1.0 === (float) $wpdb->get_var( $wpdb->prepare( "SELECT billing_amount FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $o12 ) ) && 0.0 === (float) $wpdb->get_var( $wpdb->prepare( "SELECT initial_payment FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $o12 ) ) && 0 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levels} WHERE name = %s", get_the_title( $c12c ) . ' (One-time)' ) ), '12c-both' );
+	tutorpress_pmpro_lds_assert(
+		$k12c === $x12c() && array( $r12, $o12, $k12c[0] ) === $m12c()
+		&& array( -1.0, 0.0 ) === array_map( 'floatval', (array) $wpdb->get_row( $wpdb->prepare( $t12c, $o12 ), ARRAY_N ) ),
+		'12c-both'
+	);
 	tutorpress_pmpro_lds_pass( '12C' );
 	$c12e = $lid + 39; $o12e = $lid + 40; $u12e = $lid + 41;
 	tutorpress_pmpro_lds_assert( $c12e === (int) wp_insert_post( array( 'import_id' => $c12e, 'post_type' => 'courses', 'post_status' => 'publish', 'post_title' => 'tp12d2-' . $c12e ) ), '12d2-post' ); $GLOBALS['tutorpress_pmpro_lds_reg']['posts'][] = $c12e; if ( '1' === (string) $wpdb->get_var( 'SELECT @@session.in_transaction' ) ) { $wpdb->query( 'COMMIT' ); }

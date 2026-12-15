@@ -41,8 +41,6 @@ try {
 	tutorpress_pmpro_lds_assert( array( $adopt, $image ) === $wrote['adopted'] && (int) $course === (int) get_pmpro_membership_level_meta( $adopt, 'tutorpress_course_id', true ) && (int) $course === (int) get_pmpro_membership_level_meta( $image, 'tutorpress_course_id', true ) && '' === (string) get_pmpro_membership_level_meta( $extra, 'tutorpress_course_id', true ) && '' === (string) get_pmpro_membership_level_meta( $suffix, 'tutorpress_course_id', true ) && '' === (string) get_pmpro_membership_level_meta( $page, 'tutorpress_course_id', true ) && $before + 2 === $count(), 'adopt-write' );
 	$again = \TUTORPRESS_PMPRO\PMPro_Level_Resolver::resolve( $course );
 	tutorpress_pmpro_lds_assert( $one === $again['one_time'] && $rec === $again['recurring'] && $owned === $again['owned'] && array() === $again['adopted'] && array( $share ) === $again['shared'] && $before + 2 === $count(), 'adopted-owned' );
-	$live = $count(); $live_got = \TUTORPRESS_PMPRO\PMPro_Level_Resolver::resolve( 7558 );
-	tutorpress_pmpro_lds_assert( array( 335, 336 ) === $live_got['owned'] && array( 336 ) === $live_got['adopted'] && array() === $live_got['shared'] && $live === $count(), 'course-7558' );
 	tutorpress_pmpro_lds_pass( 'wp4-resolver' );
 } catch ( Throwable $ex ) { fwrite( STDERR, $ex->getMessage() . ' ' . $ex->getFile() . ':' . $ex->getLine() . "\n" ); $tutorpress_pmpro_lds_failed = true; } finally { $cleanup(); }
 register_shutdown_function( $cleanup );

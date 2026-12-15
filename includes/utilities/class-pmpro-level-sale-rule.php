@@ -228,4 +228,58 @@ class PMPro_Level_Sale_Rule {
 			self::clear_marker( $level_id );
 		}
 	}
+
+	/**
+	 * Turns on owned switch and create levels of an offered kind.
+	 *
+	 * On an unpublished object it marks them unpublish instead. One-time
+	 * takes only the first level in extras order.
+	 *
+	 * @since 1.0.9
+	 *
+	 * @param int    $object_id Course or bundle id.
+	 * @param string $kind      `one_time` or `recurring`.
+	 * @return int[] Level ids turned on or marked unpublish.
+	 */
+	public static function reactivate( int $object_id, string $kind ): array {
+		$status = get_post_status( $object_id );
+		if ( 'trash' === $status || ! self::kind_offered( $object_id, $kind ) ) {
+			return array();
+		}
+		$on = array();
+		foreach ( self::in_extras_order( PMPro_Level_Resolver::resolve( $object_id, true ), $kind ) as $level_id ) {
+			if ( 'one_time' === $kind && $on ) {
+				break;
+			}
+			if ( ! in_array( self::get_marker( $level_id ), array( 'switch', 'create' ), true ) ) {
+				continue;
+			}
+			if ( 'publish' !== $status ) {
+				if ( self::set_marker( $level_id, 'unpublish' ) ) {
+					$on[] = $level_id;
+				}
+				continue;
+			}
+			if ( ! self::set_signups( $level_id, 1 ) ) {
+				continue;
+			}
+			self::clear_marker( $level_id );
+			$on[] = $level_id;
+		}
+		return $on;
+	}
+
+	/**
+	 * Owned levels of one kind in extras order: owned-not-adopted, then adopted, each ascending.
+	 *
+	 * @since 1.0.9
+	 *
+	 * @param array  $resolved A `PMPro_Level_Resolver::resolve()` result.
+	 * @param string $kind     `one_time` or `recurring`.
+	 * @return int[]
+	 */
+	public static function in_extras_order( array $resolved, string $kind ): array {
+		$owned = array_merge( array_diff( $resolved['owned'], $resolved['adopted'] ), $resolved['adopted'] );
+		return array_values( array_map( 'intval', array_intersect( $owned, (array) ( $resolved[ $kind ] ?? array() ) ) ) );
+	}
 }

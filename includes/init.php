@@ -1462,7 +1462,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$one_time = isset( $state['one_time_ids'] ) ? (array) $state['one_time_ids'] : array();
 		$recurring = isset( $state['recurring_ids'] ) ? (array) $state['recurring_ids'] : array();
 		$out = $this->apply_typed_live_deletes( $object_id, $one_time, $state );
-		if ( self::removal_rows_allow_follow_up( $out ) ) { $type = get_post_type( $object_id ); foreach ( $recurring as $rid ) { $rid = (int) $rid; if ( 'allowed' !== PMPro_Level_Deletion_Guard::evaluate( $rid, $object_id, $type ) ) { continue; } if ( ! self::add_level_to_course_group( $object_id, $rid, $post_type ) ) { break; } } }
+		if ( self::removal_rows_allow_follow_up( $out ) ) { PMPro_Level_Sale_Rule::reactivate( $object_id, 'recurring' ); $type = get_post_type( $object_id ); foreach ( $recurring as $rid ) { $rid = (int) $rid; if ( 'allowed' !== PMPro_Level_Deletion_Guard::evaluate( $rid, $object_id, $type ) ) { continue; } if ( ! self::add_level_to_course_group( $object_id, $rid, $post_type ) ) { break; } } }
 		return $out;
 	}
 
@@ -1530,9 +1530,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 		if ( self::removal_rows_allow_follow_up( $out ) ) {
 			$price = floatval( get_post_meta( $object_id, 'tutor_course_price', true ) );
 			if ( 'course-bundle' === $post_type && $price <= 0 ) { $price = floatval( $this->calculate_bundle_regular_price( $object_id ) ); }
-			if ( $one_time ) { list( $lid, $extra ) = self::one_time_survivor_and_extras( $object_id, $one_time ); foreach ( $extra as $xid ) { $out[] = array( $xid, PMPro_Level_Removal::remove( $xid, $object_id, 'retire' ) ); }
-				if ( $lid && 'allowed' === PMPro_Level_Deletion_Guard::classify_relationship( $lid, $object_id, $post_type ) ) { $this->update_one_time_survivor_level( $lid ); $this->price_one_time_level( $object_id, $lid, $post_type, $price ); } }
-			elseif ( $price > 0 && array() === (array) ( isset( $state['marked_one_time_ids'] ) ? $state['marked_one_time_ids'] : array() ) ) {
+			list( $lid, $extra ) = self::one_time_survivor_and_extras( $object_id, $one_time ); foreach ( $extra as $xid ) { $out[] = array( $xid, PMPro_Level_Removal::remove( $xid, $object_id, 'retire' ) ); }
+			if ( $lid ) { if ( 'allowed' === PMPro_Level_Deletion_Guard::classify_relationship( $lid, $object_id, $post_type ) ) { $this->update_one_time_survivor_level( $lid ); $this->price_one_time_level( $object_id, $lid, $post_type, $price ); } }
+			elseif ( $price > 0 && array() === $one_time ) {
 				$lid = $this->insert_one_time_level( $object_id );
 				if ( $lid && $this->append_current_pmpro_level_meta( $object_id, $lid ) && $this->write_one_time_ownership_markers( $object_id, $lid, $post_type ) ) {
 					$go = true;
@@ -1551,20 +1551,23 @@ if ( ! defined( 'ABSPATH' ) ) {
 	}
 
 	/**
-	 * Split unmarked one-time ids into the survivor and the owned extras, in resolver extras order.
+	 * Pick the one-time survivor and the owned extras, in resolver extras order.
 	 *
-	 * Extras order is owned-not-adopted first, then adopted, each ascending. Unowned ids are left out.
+	 * Extras order is `PMPro_Level_Sale_Rule::in_extras_order()`. Unowned ids are left out.
+	 * Live means no marker or `unpublish`: the first live level survives, and the other live levels are
+	 * extras. With none live, a `switch` or `create` level is reactivated and survives.
 	 *
 	 * @since 1.0.9
 	 * @param int   $object_id Course or bundle post ID.
 	 * @param int[] $one_time  Unmarked one-time level IDs from discovery.
-	 * @return array{0: int, 1: int[]} Survivor ID (0 when none is owned) and the extras to retire.
+	 * @return array{0: int, 1: int[]} Survivor ID (0 when none) and the extras to retire.
 	 */
 	private static function one_time_survivor_and_extras( $object_id, $one_time ) {
-		$r   = PMPro_Level_Resolver::resolve( (int) $object_id, true );
-		$own = array_merge( array_diff( $r['owned'], $r['adopted'] ), $r['adopted'] );
-		$own = array_values( array_intersect( $own, $r['one_time'], array_map( 'intval', (array) $one_time ) ) );
-		return array( (int) ( $own[0] ?? 0 ), array_slice( $own, 1 ) );
+		$own = PMPro_Level_Sale_Rule::in_extras_order( PMPro_Level_Resolver::resolve( (int) $object_id, true ), 'one_time' );
+		$own = array_values( array_intersect( $own, array_map( 'intval', (array) $one_time ) ) );
+		$own = array_values( array_filter( $own, function ( $id ) { return in_array( PMPro_Level_Sale_Rule::get_marker( (int) $id ), array( '', 'unpublish' ), true ); } ) );
+		if ( ! $own ) { $own = PMPro_Level_Sale_Rule::reactivate( (int) $object_id, 'one_time' ); return array( (int) ( $own[0] ?? 0 ), array() ); }
+		return array( (int) $own[0], array_slice( $own, 1 ) );
 	}
 
 	/**
@@ -1957,6 +1960,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * 
 	 * Backend reconciliation logic is identical for both:
 	 * - Auto-creates one-time level if missing (when price is set)
+	 * - Turns on the one-time survivor and recurring plans a switch retired
 	 * - Preserves all existing subscription plans
 	 * - Does NOT delete any levels
 	 * 
@@ -1975,9 +1979,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$one_time = isset( $state['one_time_ids'] ) ? (array) $state['one_time_ids'] : array();
 		$recurring = isset( $state['recurring_ids'] ) ? (array) $state['recurring_ids'] : array();
 		
-		// If no one-time level exists, auto-create one (if price is set)
-		if ( empty( $one_time ) ) {
-			if ( array() === (array) ( isset( $state['marked_one_time_ids'] ) ? $state['marked_one_time_ids'] : array() ) ) {
+		$existing_level_id = self::one_time_survivor_and_extras( $course_id, $one_time )[0];
+		PMPro_Level_Sale_Rule::reactivate( $course_id, 'recurring' );
+		// With no survivor and no unmarked one-time level, auto-create one (if price is set)
+		if ( ! $existing_level_id ) {
+			if ( array() === $one_time ) {
 			$regular_price = get_post_meta( $course_id, 'tutor_course_price', true );
 			$regular_price = ! empty( $regular_price ) ? floatval( $regular_price ) : 0.0;
 			
@@ -2033,8 +2039,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			}
 			}
 		} else {
-			// One-time level already exists - update it with current price and sale
-			$existing_level_id = (int) $one_time[0];
+			// The one-time survivor gets the current price and sale
 			$regular_price = get_post_meta( $course_id, 'tutor_course_price', true );
 			$regular_price = ! empty( $regular_price ) ? floatval( $regular_price ) : 0.0;
 			
@@ -2461,7 +2466,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 *
 	 * Auto-create discovery is listed-postmeta-only. Incomplete and both/others return
 	 * without auto-create mutation. Free and subscription use the typed applicator.
-	 * One-time targets listed live recurring when price is positive.
+	 * One-time targets listed live recurring when price is positive; a `switch` level can be the survivor.
 	 *
 	 * @param int    $object_id   The course or bundle ID.
 	 * @param string $object_type 'course' or 'bundle'.
@@ -2522,14 +2527,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		$out = $this->apply_typed_live_deletes( $object_id, $recurring_ids, $auto_create_state );
 		if ( ! self::removal_rows_allow_follow_up( $out ) ) { return; }
-		if ( $one_time_ids ) {
-			list( $lid, $extra ) = self::one_time_survivor_and_extras( $object_id, $one_time_ids );
+		list( $lid, $extra ) = self::one_time_survivor_and_extras( $object_id, $one_time_ids );
+		if ( $lid ) {
 			foreach ( $extra as $xid ) { PMPro_Level_Removal::remove( $xid, $object_id, 'retire' ); }
-			if ( $lid && 'allowed' === PMPro_Level_Deletion_Guard::classify_relationship( $lid, $object_id, $post_type ) ) {
+			if ( 'allowed' === PMPro_Level_Deletion_Guard::classify_relationship( $lid, $object_id, $post_type ) ) {
 				$this->update_one_time_survivor_level( $lid );
 				$this->price_one_time_level( $object_id, $lid, $post_type, floatval( $regular_price ) );
 			}
-		} elseif ( array() === (array) $disc['marked_one_time_ids'] ) {
+		} elseif ( array() === $one_time_ids ) {
 			$lid = $this->insert_one_time_level( $object_id );
 			if ( $lid && $this->append_current_pmpro_level_meta( $object_id, $lid ) ) {
 				$evidence = $this->link_new_one_time_level( $object_id, $lid, $post_type );
