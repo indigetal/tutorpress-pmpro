@@ -10,11 +10,6 @@
  * This class does not require the cleanup helper by file path. Cleanup methods
  * are invoked only after a decision is committed to a named outcome.
  *
- * Test seams (request globals):
- * - tutorpress_pmpro_lds_lock / tutorpress_pmpro_lds_unlock
- * - tutorpress_pmpro_lds_in_txn / tutorpress_pmpro_lds_txn
- * - tutorpress_pmpro_lds_cache_false
- *
  * @package TutorPress_PMPro
  * @subpackage Utilities
  * @since 1.0.8
@@ -138,8 +133,6 @@ class PMPro_Level_Deletion_Coordinator {
 	 * suppress_errors() value is restored, and the expected 1305 error is
 	 * cleared from last_error.
 	 *
-	 * Test seam: tutorpress_pmpro_lds_in_txn.
-	 *
 	 * @since 1.0.8
 	 *
 	 * @return bool|null True in a transaction, false when idle, null when the
@@ -147,9 +140,6 @@ class PMPro_Level_Deletion_Coordinator {
 	 */
 	public static function session_in_transaction() {
 		global $wpdb;
-		if ( array_key_exists( 'tutorpress_pmpro_lds_in_txn', $GLOBALS ) ) {
-			return $GLOBALS['tutorpress_pmpro_lds_in_txn'];
-		}
 		$prev = $wpdb->suppress_errors( true );
 		$in   = null;
 		if ( false !== $wpdb->query( 'SAVEPOINT tp_pmpro_txn_probe' ) ) {
@@ -210,8 +200,7 @@ class PMPro_Level_Deletion_Coordinator {
 	/**
 	 * Acquire a nonblocking level advisory lock.
 	 *
-	 * Non-positive IDs return lock_error without querying. Test seam:
-	 * tutorpress_pmpro_lds_lock.
+	 * Non-positive IDs return lock_error without querying.
 	 *
 	 * @since 1.0.8
 	 *
@@ -224,18 +213,14 @@ class PMPro_Level_Deletion_Coordinator {
 		if ( $level_id <= 0 ) {
 			return 'lock_error';
 		}
-		if ( array_key_exists( 'tutorpress_pmpro_lds_lock', $GLOBALS ) ) {
-			$v = $GLOBALS['tutorpress_pmpro_lds_lock'];
-		} else {
-			$v = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, 0 )', self::advisory_lock_name( $level_id ) ) );
-		}
+		$v = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, 0 )', self::advisory_lock_name( $level_id ) ) );
 		return self::interpret_lock_cell( $v, 'busy', 'acquired' );
 	}
 
 	/**
 	 * Release a level advisory lock held by this connection.
 	 *
-	 * RELEASE_LOCK 0 is lock_release_failed. Test seam: tutorpress_pmpro_lds_unlock.
+	 * RELEASE_LOCK 0 is lock_release_failed.
 	 *
 	 * @since 1.0.8
 	 *
@@ -248,11 +233,7 @@ class PMPro_Level_Deletion_Coordinator {
 		if ( $level_id <= 0 ) {
 			return 'lock_error';
 		}
-		if ( array_key_exists( 'tutorpress_pmpro_lds_unlock', $GLOBALS ) ) {
-			$v = $GLOBALS['tutorpress_pmpro_lds_unlock'];
-		} else {
-			$v = $wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', self::advisory_lock_name( $level_id ) ) );
-		}
+		$v = $wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', self::advisory_lock_name( $level_id ) ) );
 		return self::interpret_lock_cell( $v, 'lock_release_failed', 'released' );
 	}
 
@@ -314,7 +295,7 @@ class PMPro_Level_Deletion_Coordinator {
 	 * Begin, commit, roll back, or manage the deletion savepoint.
 	 *
 	 * begin refuses an outer or unknown session transaction. Savepoint
-	 * operations require an open transaction. Test seam: tutorpress_pmpro_lds_txn.
+	 * operations require an open transaction.
 	 *
 	 * @since 1.0.8
 	 *
@@ -344,7 +325,7 @@ class PMPro_Level_Deletion_Coordinator {
 		} elseif ( ( 'savepoint' === $op || 'release_sp' === $op ) && true !== $in ) {
 			return 'hook_transaction_invalidated';
 		}
-		$q = array_key_exists( 'tutorpress_pmpro_lds_txn', $GLOBALS ) ? $GLOBALS['tutorpress_pmpro_lds_txn'] : $wpdb->query( $sql[ $op ] );
+		$q = $wpdb->query( $sql[ $op ] );
 		if ( 'begin' === $op ) {
 			return ( false === $q || true !== self::session_in_transaction() ) ? 'begin_failed' : 'ok';
 		}
@@ -368,8 +349,7 @@ class PMPro_Level_Deletion_Coordinator {
 	/**
 	 * Drop level-meta and post_meta cache entries after a deletion attempt.
 	 *
-	 * Always returns ok. A false wp_cache_delete result is ignored. Test seam:
-	 * tutorpress_pmpro_lds_cache_false.
+	 * Always returns ok. A false wp_cache_delete result is ignored.
 	 *
 	 * @since 1.0.8
 	 *
@@ -378,13 +358,10 @@ class PMPro_Level_Deletion_Coordinator {
 	 * @return string ok.
 	 */
 	public static function invalidate_deletion_caches( $level_id, $post_ids ) {
-		$hit = function( $id, $g ) {
-			return array_key_exists( 'tutorpress_pmpro_lds_cache_false', $GLOBALS ) ? false : wp_cache_delete( $id, $g );
-		};
-		$hit( (int) $level_id, 'pmpro_membership_level_meta' );
+		wp_cache_delete( (int) $level_id, 'pmpro_membership_level_meta' );
 		foreach ( (array) $post_ids as $p ) {
 			if ( (int) $p > 0 ) {
-				$hit( (int) $p, 'post_meta' );
+				wp_cache_delete( (int) $p, 'post_meta' );
 			}
 		}
 		if ( function_exists( 'pmpro_getAllLevels' ) ) {

@@ -108,7 +108,6 @@ class PMPro_Level_Cleanup {
     }
 
     private static function relationship_apis_callable() {
-        if ( array_key_exists( 'tutorpress_pmpro_lds_rel_api', $GLOBALS ) ) { return $GLOBALS['tutorpress_pmpro_lds_rel_api']; }
         return function_exists( 'pmpro_get_membership_level_relationship_tables' ) && function_exists( 'pmpro_delete_membership_level_relationships' );
     }
 
@@ -124,7 +123,6 @@ class PMPro_Level_Cleanup {
 
     public static function delete_level_relationships( $level_id ) {
         if ( false === self::relationship_tables() ) { return false; }
-        if ( array_key_exists( 'tutorpress_pmpro_lds_rel_calls', $GLOBALS ) ) { $GLOBALS['tutorpress_pmpro_lds_rel_calls']++; }
         return true === pmpro_delete_membership_level_relationships( (int) $level_id );
     }
 

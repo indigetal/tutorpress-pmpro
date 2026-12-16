@@ -82,6 +82,7 @@ function tpwp4_cleanup() {
 	tpwp4_off( 'before_delete_post', 10, 'delete_course_levels_on_delete' );
 	tpwp4_off( 'before_delete_post', 10, 'delete_bundle_levels_on_delete' );
 	foreach ( $b['posts'] as $pid ) { wp_delete_post( (int) $pid, true ); }
+	foreach ( $b['posts'] as $pid ) { delete_metadata( 'user', 0, '_tutor_instructor_course_id', (int) $pid, true ); }
 	tpwp4_drop_held();
 	foreach ( $b['users'] as $uid ) { wp_delete_user( (int) $uid ); }
 	foreach ( $b['levels'] as $lid ) {

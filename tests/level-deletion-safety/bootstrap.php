@@ -15,6 +15,7 @@ function tutorpress_pmpro_lds_cleanup() {
 	foreach ( $r['cache'] as $c ) { wp_cache_delete( $c[0], isset( $c[1] ) ? $c[1] : '' ); }
 	foreach ( $r['wpdb'] as $p => $v ) { $wpdb->$p = $v; }
 	foreach ( $r['posts'] as $id ) { wp_delete_post( (int) $id, true ); }
+	foreach ( $r['posts'] as $id ) { delete_metadata( 'user', 0, '_tutor_instructor_course_id', (int) $id, true ); }
 	$r = array( 'posts' => array(), 'hooks' => array(), 'transients' => array(), 'locks' => array(), 'cache' => array(), 'wpdb' => array() );
 }
 function tutorpress_pmpro_lds_unhook_p20_shutdown() {
