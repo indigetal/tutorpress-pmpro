@@ -127,22 +127,41 @@ class PMPro_Level_Deletion_Coordinator {
 	}
 
 	/**
-	 * Whether the current MySQL session is inside a transaction.
+	 * Whether the current database session is inside a transaction.
 	 *
-	 * Test seam: tutorpress_pmpro_lds_in_txn. A non-boolean/non-0-1 cell is
-	 * unknown (null).
+	 * Sets and releases a savepoint of its own, which gives the same answer on
+	 * MySQL and MariaDB. A savepoint lasts until its release only inside a
+	 * transaction, so a successful release means one is open, and error 1305
+	 * ("does not exist") means none is. In an autocommit=0 session the probe
+	 * opens a transaction itself and answers true, which keeps a later START
+	 * TRANSACTION from committing that session's pending work. The previous
+	 * suppress_errors() value is restored, and the expected 1305 error is
+	 * cleared from last_error.
+	 *
+	 * Test seam: tutorpress_pmpro_lds_in_txn.
 	 *
 	 * @since 1.0.8
 	 *
-	 * @return bool|null True in a transaction, false when idle, null if unknown.
+	 * @return bool|null True in a transaction, false when idle, null when the
+	 *                   probe fails for any other reason.
 	 */
 	public static function session_in_transaction() {
 		global $wpdb;
 		if ( array_key_exists( 'tutorpress_pmpro_lds_in_txn', $GLOBALS ) ) {
 			return $GLOBALS['tutorpress_pmpro_lds_in_txn'];
 		}
-		$v = $wpdb->get_var( 'SELECT @@session.in_transaction' );
-		return ( '1' === $v || 1 === $v ) ? true : ( ( '0' === $v || 0 === $v ) ? false : null );
+		$prev = $wpdb->suppress_errors( true );
+		$in   = null;
+		if ( false !== $wpdb->query( 'SAVEPOINT tp_pmpro_txn_probe' ) ) {
+			if ( false !== $wpdb->query( 'RELEASE SAVEPOINT tp_pmpro_txn_probe' ) ) {
+				$in = true;
+			} elseif ( false !== stripos( (string) $wpdb->last_error, 'does not exist' ) ) {
+				$in               = false;
+				$wpdb->last_error = '';
+			}
+		}
+		$wpdb->suppress_errors( $prev );
+		return $in;
 	}
 
 	/**
