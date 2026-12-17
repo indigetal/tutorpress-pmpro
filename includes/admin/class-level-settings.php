@@ -409,7 +409,7 @@ class Level_Settings {
 	/**
 	 * Get PMPro currency settings.
 	 *
-	 * Phase 10, Substep 1 (Refactored): Delegates to Pricing_Manager static utility.
+	 * Currency symbol and position come from Pricing_Manager.
 	 *
 	 * @since 1.0.0
 	 * @return array Associative array with 'currency_symbol' and 'currency_position' keys.

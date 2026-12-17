@@ -1274,7 +1274,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$course_id = (int) $course_id;
 		$src = is_array( $ctx ) && isset( $ctx['source'] ) ? $ctx['source'] : 'scheduled';
 
-		// Step 0: Acquire short-lived lock to prevent concurrent double-runs
+		// Skip if another reconcile of this course holds the lock (expires after five seconds).
 		$lock_key = 'tp_pmpro_lock_' . $course_id;
 		if ( get_transient( $lock_key ) ) {
 			return;
@@ -1282,7 +1282,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		set_transient( $lock_key, 1, 5 ); // 5-second lock expiry
 
 		try {
-		// Step 2: Association discovery and context extraction
+		// Load this object's levels and omit those marked switch or retire.
 		$disc = $this->discover_pmpro_levels( $course_id, 'reconcile_course' ); if ( ! empty( $disc['incomplete'] ) ) { $this->report_reconcile_result( array( 'object_id' => $course_id, 'branch' => ( 'free' === get_post_meta( $course_id, '_tutor_course_price_type', true ) ) ? 'free' : (string) get_post_meta( $course_id, 'tutor_course_selling_option', true ), 'intent' => array( 'selling_option' => get_post_meta( $course_id, 'tutor_course_selling_option', true ), 'price_type' => get_post_meta( $course_id, '_tutor_course_price_type', true ) ), 'reason' => 'incomplete_discovery' ) ); return; }
 		$marked = array_map( 'intval', array_merge( (array) $disc['marked_one_time_ids'], (array) $disc['marked_recurring_ids'] ) );
 		$one_time_ids = array_values( array_diff( array_map( 'intval', (array) $disc['one_time_ids'] ), $marked ) );
@@ -1331,7 +1331,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$bundle_id = (int) $bundle_id;
 		$src = is_array( $ctx ) && isset( $ctx['source'] ) ? $ctx['source'] : 'scheduled';
 
-		// Step 0: Acquire short-lived lock to prevent concurrent double-runs
+		// Skip if this bundle was reconciled in the last five seconds or a reconcile is running.
 		$lock_key = 'tp_pmpro_lock_bundle_' . $bundle_id;
 		if ( get_transient( $lock_key ) ) {
 			return;
@@ -1340,7 +1340,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		$did_work = false;
 		try {
-		// Step 2: Association discovery and context extraction
+		// Load this object's levels and omit those marked switch or retire.
 		$disc = $this->discover_pmpro_levels( $bundle_id, 'reconcile_bundle' ); if ( ! empty( $disc['incomplete'] ) ) { $this->report_reconcile_result( array( 'object_id' => $bundle_id, 'branch' => ( 'free' === get_post_meta( $bundle_id, '_tutor_course_price_type', true ) ) ? 'free' : (string) get_post_meta( $bundle_id, 'tutor_course_selling_option', true ), 'intent' => array( 'selling_option' => get_post_meta( $bundle_id, 'tutor_course_selling_option', true ), 'price_type' => get_post_meta( $bundle_id, '_tutor_course_price_type', true ) ), 'reason' => 'incomplete_discovery' ) ); $did_work = true; return; }
 		$marked = array_map( 'intval', array_merge( (array) $disc['marked_one_time_ids'], (array) $disc['marked_recurring_ids'] ) );
 		$one_time_ids = array_values( array_diff( array_map( 'intval', (array) $disc['one_time_ids'] ), $marked ) );
@@ -1805,7 +1805,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		global $wpdb;
 
-		// Step 3.4a: Always store regular price in initial_payment (zero-delay architecture)
+		// Always store the regular price in initial_payment.
 		// Dynamic filters will calculate active price at checkout/display time
 		$wpdb->update(
 			$wpdb->pmpro_membership_levels,
@@ -1861,7 +1861,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			}
 		}
 		
-		// Note: Runtime calculation happens in PaidMembershipsPro::get_active_price_for_level() and filter hooks (Step 3.4c)
+		// Note: Sale_Price_Handler::get_active_price_for_level() reads this meta at checkout and display.
 		// Both regular_price and sale_price are stored in level meta for display:
 		// - Regular price: displayed crossed out (<del>$299</del>)
 		// - Sale price: displayed as primary ($199)
@@ -1870,7 +1870,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	/**
 	 * Handle sale price storage for recurring subscription levels.
 	 * 
-	 * Refactored for dynamic pricing model (Step 3.4a):
+	 * The level row holds the regular first payment:
 	 * - Always stores regular price in database (no pre-computation)
 	 * - Runtime filters calculate active price based on sale schedule
 	 * - Preserves sale meta for scheduled/future sales
@@ -1926,8 +1926,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 			}
 		}
 		
-		// Note: Sale dates are stored by REST controller (Step 3.1)
-		// Runtime calculation happens in PaidMembershipsPro::is_sale_active() (Substep 3.4a)
+		// Note: Sale window dates are stored by the REST controller, not this method.
+		// Sale_Price_Handler uses those dates to decide whether the sale price applies.
 	}
 
 	/**
@@ -2018,7 +2018,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 					}
 					\TUTORPRESS_PMPRO\PMPro_Association::ensure_course_level_association( $course_id, $level_id );
 					
-					// Phase 5: Add level to course group
+					// Add the new level to the course's or bundle's PMPro group.
 					if ( false === self::add_level_to_course_group( $course_id, $level_id, $post_type ) ) {
 						return;
 					}
@@ -2229,7 +2229,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		// Clear course meta after cleanup
 		delete_post_meta( $post_id, '_tutorpress_pmpro_levels' );
 		
-		// Phase 5: Delete course level group if empty
+		// Drop the object's level group when it has no levels left.
 		self::delete_course_level_group_if_empty( $post_id );
 	}
 
@@ -2595,7 +2595,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	}
 
 	// ===========================
-	// Phase 5: PMPro Level Groups
+	// PMPro level groups
 	// ===========================
 	//
 	// PMPro has native Level Groups (wp_pmpro_groups, wp_pmpro_membership_levels_groups).

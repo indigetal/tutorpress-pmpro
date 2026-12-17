@@ -37,7 +37,7 @@ class Enrollment_Handler {
 	/**
 	 * Pending PMPro level IDs for manual one-time enrollments (student_course => level_id).
 	 *
-	 * Enrollment posts do not exist until after `tutor_manual_enrollment` returns; Step 3 records meta on `tutor_after_enrolled`.
+	 * Enrollment posts do not exist until after `tutor_manual_enrollment` returns; meta is written on `tutor_after_enrolled`.
 	 *
 	 * @since 1.0.0
 	 * @var array<string, int>
@@ -79,7 +79,7 @@ class Enrollment_Handler {
 		// Provide plan info for PMPro levels so student search AJAX doesn't bail
 		add_filter( 'tutor_get_plan_info', array( $this, 'provide_pmpro_plan_info' ), 10, 2 );
 		
-		// Track manual enrollments (Phase 11, Substep 2)
+		// After Tutor enrolls, record PMPro membership (and pending manual) meta.
 		add_action( 'tutor_after_enrolled', array( $this, 'handle_after_enrollment_completed' ), 10, 3 );
 
 		// Redirect tutor-subscriptions to enrollments when PMPro is the monetization engine.
@@ -138,7 +138,7 @@ class Enrollment_Handler {
 						}
 					}
 					
-					// Phase 4: Mark as PMPro membership enrollment for display logic
+					// Mark as a PMPro membership enrollment for display logic.
 					update_post_meta( $enrolled_id, '_tutorpress_pmpro_membership_enrollment', 1 );
 					update_post_meta( $enrolled_id, '_tutorpress_pmpro_membership_level_id', $order_level_id );
 					
@@ -590,7 +590,7 @@ class Enrollment_Handler {
 					if ( $enrolled_id ) {
 						tutor_utils()->course_enrol_status_change( $enrolled_id, 'completed' );
 						
-						// Phase 4: Mark as PMPro membership enrollment for display logic
+						// Mark as a PMPro membership enrollment for display logic.
 						// Get the first current level ID (user's active level)
 						$level_id = ! empty( $current_level_ids ) ? $current_level_ids[0] : 0;
 						if ( $level_id > 0 ) {
@@ -830,7 +830,7 @@ class Enrollment_Handler {
 			}
 		}
 
-		// Phase 4: Bundle support - look for bundle-linked levels and expand to bundle courses
+		// Include courses granted through bundle-linked levels.
 		// This handles levels that are linked via tutorpress_bundle_id meta
 		if ( $include_bundle_courses && isset( $wpdb->pmpro_membership_levelmeta ) && class_exists( 'TutorPro\CourseBundle\Models\BundleModel' ) ) {
 			$placeholders = implode( ', ', array_fill( 0, count( $level_ids ), '%d' ) );
@@ -938,7 +938,7 @@ class Enrollment_Handler {
 		$user_id     = (int) $user_id;
 		$enrolled_id = (int) $enrolled_id;
 
-		// One-time manual enrollment: Step 2 stores level id in pending_manual_meta before do_enroll().
+		// One-time manual enrollment: the level id is stored in pending_manual_meta before do_enroll().
 		if ( $course_id && $user_id && $enrolled_id ) {
 			$pending_key = "{$user_id}_{$course_id}";
 			if ( isset( $this->pending_manual_meta[ $pending_key ] ) ) {

@@ -98,7 +98,7 @@ class TutorPress_PMPro_Mapper {
             // Check for stored regular price (used when sale is active)
             $meta_regular_price = get_pmpro_membership_level_meta( $l['id'] ?? 0, 'tutorpress_regular_price', true );
             
-            // Check for sale schedule dates (Step 3.3)
+            // Sale window dates, used when a sale is scheduled.
             $meta_sale_from = get_pmpro_membership_level_meta( $l['id'] ?? 0, 'tutorpress_sale_price_from', true );
             $meta_sale_to = get_pmpro_membership_level_meta( $l['id'] ?? 0, 'tutorpress_sale_price_to', true );
         }

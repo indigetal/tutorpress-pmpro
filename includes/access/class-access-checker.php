@@ -77,7 +77,7 @@ class Access_Checker implements Access_Checker_Interface {
 		// Prepare data.
 		$user_id = null === $user_id ? get_current_user_id() : $user_id;
 
-		// Phase 4, Step 4.1: Check WordPress object cache
+		// A cached result is reused unless it is false, which reads as a miss.
 		// Cache key format: course_{course_id}_user_{user_id}_access
 		$cache_key   = 'course_' . $course_id . '_user_' . $user_id . '_access';
 		$cache_group = 'tutorpress_pmpro';
@@ -96,7 +96,7 @@ class Access_Checker implements Access_Checker_Interface {
 
 		$has_course_access = false;
 
-		// Phase 2: In membership-only mode, logged-out users have NO access
+		// In membership-only mode, logged-out users have no access.
 		if ( \TUTORPRESS_PMPRO\PaidMembershipsPro::tutorpress_pmpro_membership_only_enabled() && ! $user_id ) {
 			// Cache this result too (short TTL for logged-out users)
 			wp_cache_set( $cache_key, false, $cache_group, 300 );
@@ -246,7 +246,7 @@ class Access_Checker implements Access_Checker_Interface {
 		 */
 		$result = apply_filters( 'tutorpress_pmpro_has_course_access', $result, $course_id, $user_id );
 
-		// Phase 4, Step 4.1: Cache the result (after filtering)
+		// Cache the filtered result; it is reused unless it is false, which reads as a miss.
 		// TTL: 300 seconds (5 minutes) - shorter than PMPro's 1 hour since access can change more frequently
 		// In environments without object cache, this only lasts for the current request
 		// In environments with Redis/Memcached, this persists across requests

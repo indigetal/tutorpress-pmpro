@@ -303,7 +303,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 		}
 		$this->log( '[TP-PMPRO] get_course_subscriptions filter: plans_after_filter=' . count( $plans ) );
 
-		// Add membership mode metadata for frontend (Phase 3 integration)
+		// Tell the frontend whether full-site levels exist and membership-only mode is on.
 		$metadata = array(
 			'has_full_site_levels' => false,
 			'membership_only_mode' => false,
@@ -389,7 +389,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 		}
 		$this->log( '[TP-PMPRO] get_bundle_subscriptions filter: plans_after_filter=' . count( $plans ) );
 
-		// Add membership mode metadata for frontend (Phase 3 integration)
+		// Tell the frontend whether full-site levels exist and membership-only mode is on.
 		$metadata = array(
 			'has_full_site_levels' => false,
 			'membership_only_mode' => false,
@@ -414,7 +414,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 	/**
 	 * Create a PMPro membership level from TutorPress plan data.
 	 *
-	 * For Step 2A this method validates inputs and returns a 501 Not Implemented.
+	 * Validates the request, creates the PMPro level, and returns the UI-shaped plan.
 	 *
 	 * @param WP_REST_Request $request
 	 * @return WP_REST_Response|WP_Error
@@ -558,7 +558,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 				}
 			}
 
-			// Phase 5: Add level to course/bundle group
+			// Add the new level to the course's or bundle's PMPro group.
 			if ( class_exists( '\\TUTORPRESS_PMPRO\\Init' ) ) {
 				$group_title_override = null;
 				if ( $request->has_param( 'object_title' ) ) {
@@ -596,7 +596,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 				}
 			}
 
-			// Store sale schedule dates with tutorpress prefix (Step 3.1)
+			// Store sale window dates under the tutorpress_ prefix.
 			// TutorPress already handles GMT conversion, so store as-is
 			if ( function_exists( 'update_pmpro_membership_level_meta' ) ) {
 				// Store sale_price_from if provided
@@ -609,7 +609,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 				}
 			}
 
-			// Handle sale price for recurring subscriptions (Step 2)
+			// For recurring plans, keep the regular first payment and store the sale in level meta.
 			// Only process sale price for recurring plans (not one-time)
 			// Sale price applies to initial_payment (enrollment window discount)
 			if ( $payment_type !== 'one_time' && isset( $db_level_data['initial_payment'] ) ) {
@@ -795,7 +795,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
             }
         }
 
-	// Store sale schedule dates with tutorpress prefix (Step 3.1)
+	// Store sale window dates under the tutorpress_ prefix.
 	// TutorPress already handles GMT conversion, so store as-is
 	if ( function_exists( 'update_pmpro_membership_level_meta' ) ) {
 		// Store sale_price_from if provided
@@ -808,7 +808,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 		}
 	}
 
-	// Handle sale price for recurring subscriptions (Step 2)
+	// For recurring plans, keep the regular first payment and store the sale in level meta.
 	// Only process sale price for recurring plans (not one-time)
 	// Sale price applies to initial_payment (enrollment window discount)
 	if ( $payment_type !== 'one_time' && isset( $update_data['initial_payment'] ) ) {

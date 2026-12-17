@@ -176,7 +176,7 @@ class PMPro_Earnings_Handler {
 			return;
 		}
 
-		// Phase 5: Check if this is a bundle-specific level first
+		// Bundle levels take precedence over course-specific levels.
 		$bundle_id = $wpdb->get_var(
 			$wpdb->prepare(
 				"SELECT meta_value FROM {$wpdb->prefix}pmpro_membership_levelmeta
@@ -205,7 +205,7 @@ class PMPro_Earnings_Handler {
 			$wpdb->prefix
 		) );
 		
-		// Phase 5: Handle bundle purchases
+		// Record earnings against the bundle, not its member courses.
 		if ( $bundle_id ) {
 			$this->handle_bundle_checkout( $user_id, $morder, $level, $bundle_id );
 			return;
@@ -256,7 +256,7 @@ class PMPro_Earnings_Handler {
 	}
 
 	/**
-	 * Handle bundle checkout earnings (Phase 5)
+	 * Handle bundle checkout earnings
 	 *
 	 * Creates Tutor order and earnings for bundle purchases.
 	 * Revenue goes to bundle author (matches Tutor LMS native behavior).
@@ -390,7 +390,7 @@ class PMPro_Earnings_Handler {
 
 		error_log( '[TP-PMPRO Earnings] Processing renewal for level #' . $level->id . ', user #' . ( isset( $morder->user_id ) ? $morder->user_id : 'unknown' ) );
 
-		// Phase 5: Check if this is a bundle-specific level first
+		// Bundle levels take precedence over course-specific levels.
 		global $wpdb;
 		$bundle_id = $wpdb->get_var(
 			$wpdb->prepare(
@@ -412,7 +412,7 @@ class PMPro_Earnings_Handler {
 			)
 		);
 		
-		// Phase 5: Handle bundle renewals
+		// Record renewal earnings against the bundle, not its member courses.
 		if ( $bundle_id ) {
 			$this->handle_bundle_renewal( $morder, $level, $bundle_id );
 			return;
@@ -460,7 +460,7 @@ class PMPro_Earnings_Handler {
 	}
 
 	/**
-	 * Handle bundle subscription renewal earnings (Phase 5)
+	 * Handle bundle subscription renewal earnings
 	 *
 	 * Creates Tutor renewal order and earnings for bundle subscription renewals.
 	 *
@@ -820,11 +820,11 @@ class PMPro_Earnings_Handler {
 	 *     @type string $order_type     Order type (single_order, subscription, renewal).
 	 *     @type int    $user_id        User ID.
 	 *     @type int    $course_id      Course ID (for courses).
-	 *     @type int    $item_id        Item ID (for bundles, Phase 5).
-	 *     @type string $item_type      Item type: 'course' or 'bundle' (Phase 5).
+	 *     @type int    $item_id        Item ID (for bundles).
+	 *     @type string $item_type      Item type: 'course' or 'bundle'.
 	 *     @type float  $amount         Amount paid.
-	 *     @type float  $regular_price  Regular price (for bundles, Phase 5).
-	 *     @type float  $sale_price     Sale price (for bundles, Phase 5).
+	 *     @type float  $regular_price  Regular price (for bundles).
+	 *     @type float  $sale_price     Sale price (for bundles).
 	 *     @type int    $pmpro_order_id PMPro order ID (for cross-reference).
 	 *     @type int    $pmpro_level_id PMPro level ID (for cross-reference).
 	 * }
@@ -837,18 +837,18 @@ class PMPro_Earnings_Handler {
 			'order_type'     => OrderModel::TYPE_SINGLE_ORDER,
 			'user_id'        => 0,
 			'course_id'      => 0,
-			'item_id'        => 0,        // Phase 5: For bundles
-			'item_type'      => 'course', // Phase 5: 'course' or 'bundle'
+			'item_id'        => 0,        // Bundle post ID when item_type is bundle
+			'item_type'      => 'course', // 'course' or 'bundle'
 			'amount'         => 0,
-			'regular_price'  => 0,        // Phase 5: For bundles
-			'sale_price'     => 0,        // Phase 5: For bundles
+			'regular_price'  => 0,        // Sum of course prices for bundles
+			'sale_price'     => 0,        // Bundle sale price, or amount paid if unset
 			'pmpro_order_id' => 0,
 			'pmpro_level_id' => 0,
 		);
 
 		$args = wp_parse_args( $args, $defaults );
 
-		// Phase 5: Determine item_id (bundle or course)
+		// Use the bundle id when present, otherwise the course id.
 		$item_id = ! empty( $args['item_id'] ) ? $args['item_id'] : $args['course_id'];
 
 		// Validate required fields.
@@ -906,7 +906,7 @@ class PMPro_Earnings_Handler {
 		$order_id = $wpdb->insert_id;
 		error_log( '[TP-PMPRO Earnings] Created Tutor order #' . $order_id . ' (type: ' . $args['order_type'] . ', item_type: ' . $args['item_type'] . ', amount: $' . $args['amount'] . ')' );
 
-		// Phase 5: Insert order item (course or bundle link)
+		// Link the Tutor order to the course or bundle.
 		// For bundles: regular_price = sum of courses, sale_price = what user paid
 		// For courses: regular_price = sale_price = amount paid
 		$regular_price = ! empty( $args['regular_price'] ) ? $args['regular_price'] : $args['amount'];
@@ -940,7 +940,7 @@ class PMPro_Earnings_Handler {
 	}
 
 	/**
-	 * Calculate bundle prices (Phase 5)
+	 * Calculate bundle prices
 	 *
 	 * Returns regular_price (sum of course prices) and sale_price (what user paid).
 	 * Matches Tutor LMS bundle pricing logic.
