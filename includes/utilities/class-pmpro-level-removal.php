@@ -29,10 +29,11 @@ class PMPro_Level_Removal {
 	 * @param int    $level_id  PMPro level id.
 	 * @param int    $object_id Course or bundle id.
 	 * @param string $cause     switch or retire.
+	 * @param PMPro_Level_Resolution_Operation|null $operation Optional checked operation.
 	 * @return string skipped, unlinked, retired, an unlink, retire, or delete_level code, or a guard code.
 	 */
-	public static function remove( int $level_id, int $object_id, string $cause ): string {
-		$resolved = PMPro_Level_Resolver::resolve( $object_id, true );
+	public static function remove( int $level_id, int $object_id, string $cause, ?PMPro_Level_Resolution_Operation $operation = null ): string {
+		$resolved = PMPro_Level_Resolver::resolve( $object_id, true, $operation );
 		$owned    = in_array( $level_id, $resolved['owned'], true );
 		if ( ! $owned && ! in_array( $level_id, $resolved['shared'], true ) ) {
 			return 'skipped';
@@ -50,7 +51,7 @@ class PMPro_Level_Removal {
 			return PMPro_Level_Deletion_Coordinator::delete_level( $level_id, $object_id, $type );
 		}
 		if ( 'protected' === $code || 'ineligible' === $code ) {
-			return self::retire( $level_id, $cause );
+			return self::retire( $level_id, $cause, $operation ? (string) $resolved['rows'][ $level_id ]['marker'] : null );
 		}
 		return $code;
 	}
@@ -62,14 +63,15 @@ class PMPro_Level_Removal {
 	 *
 	 * @param int    $level_id Level id.
 	 * @param string $cause    switch or retire.
+	 * @param string|null $marker Checked marker, or null for ordinary reads.
 	 * @return string retired, or partial_failure on a failed read or write.
 	 */
-	private static function retire( int $level_id, string $cause ): string {
+	private static function retire( int $level_id, string $cause, ?string $marker = null ): string {
 		$level = pmpro_getLevel( $level_id );
 		if ( empty( $level ) ) {
 			return 'partial_failure';
 		}
-		$marker = PMPro_Level_Sale_Rule::get_marker( $level_id );
+		$marker = null === $marker ? PMPro_Level_Sale_Rule::get_marker( $level_id ) : $marker;
 		$on     = 1 === (int) $level->allow_signups || in_array( $marker, array( 'unpublish', 'create' ), true );
 		$mark   = 'retire' === $cause || ( $on && 'retire' !== $marker );
 		if ( $mark && ! PMPro_Level_Sale_Rule::set_marker( $level_id, 'retire' === $cause ? 'retire' : 'switch' ) ) {

@@ -35,14 +35,14 @@ class PMPro_Level_Resolver {
 	 *
 	 * Page rows, the level list, the reverse key, and the object's group.
 	 * A level with a membership model is left out.
-	 * A legacy one-time match is returned in owned and adopted.
+	 * Ordinary calls return legacy matches in owned and adopted; checked calls require verified ownership.
 	 *
 	 * @since 1.0.9
 	 *
 	 * @param int  $object_id Course or bundle id.
 	 * @param bool $adopt     Write this type's reverse key on each adopted level.
 	 * @param PMPro_Level_Resolution_Operation|null $operation Optional checked operation.
-	 * @return array Level lists; checked calls also contain original_ids in source order.
+	 * @return array Level lists; checked adopted is current owned intersected with verified operation history.
 	 */
 	public static function resolve( int $object_id, bool $adopt = false, ?PMPro_Level_Resolution_Operation $operation = null ): array {
 		$out = array(
@@ -121,7 +121,7 @@ class PMPro_Level_Resolver {
 		sort( $ids, SORT_NUMERIC );
 
 		if ( $operation && empty( $wpdb->pmpro_membership_levels ) ) { $operation->fail(); }
-		if ( $operation ) { $out['rows'] = array(); $out['stale_ids'] = array(); $out['excluded_ids'] = array(); $missing = array(); }
+		if ( $operation ) { $out['rows'] = array(); $out['stale_ids'] = array(); $out['excluded_ids'] = array(); $missing = array(); $candidates = array(); }
 		if ( ! empty( $wpdb->pmpro_membership_levels ) ) {
 			foreach ( $ids as $level_id ) {
 				if ( $operation ) { $wpdb->last_error = ''; }
@@ -171,6 +171,10 @@ class PMPro_Level_Resolver {
 				}
 				$name = isset( $row['name'] ) ? (string) $row['name'] : '';
 				if ( 'one_time' === $key && ! $is_owned && ! $owner_failed && false === $other && str_ends_with( $name, ' (One-time)' ) && self::legacy_level_meta( (int) $row['id'], $operation ) ) {
+					if ( $operation ) {
+						$candidates[] = (int) $row['id'];
+						continue;
+					}
 					$out['adopted'][] = (int) $row['id'];
 					$out['owned'][]   = (int) $row['id'];
 					if ( $adopt && ! $operation && function_exists( 'update_pmpro_membership_level_meta' ) ) {
@@ -180,7 +184,23 @@ class PMPro_Level_Resolver {
 			}
 		}
 
-		if ( $operation ) { $out['stale_ids'] = array_values( array_intersect( $out['original_ids'], $missing ) ); }
+		if ( $operation ) {
+			$out['stale_ids'] = array_values( array_intersect( $out['original_ids'], $missing ) );
+			if ( $adopt ) {
+				foreach ( $candidates as $level_id ) {
+					if ( ! function_exists( 'update_pmpro_membership_level_meta' ) || false === update_pmpro_membership_level_meta( $level_id, $reverse_key, $object_id ) ) {
+						$operation->fail();
+					}
+					if ( (string) $object_id !== self::checked_post_meta( $level_id, $reverse_key, $operation, true, true ) ) {
+						$operation->fail();
+					}
+					$operation->adopted[] = $level_id;
+					$out['owned'][] = $level_id;
+				}
+			}
+			sort( $out['owned'], SORT_NUMERIC );
+			$out['adopted'] = array_values( array_intersect( $out['owned'], $operation->adopted ) );
+		}
 		return $out;
 	}
 

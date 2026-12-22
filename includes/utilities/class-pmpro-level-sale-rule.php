@@ -158,13 +158,14 @@ class PMPro_Level_Sale_Rule {
 	 * @since 1.0.9
 	 *
 	 * @param int $object_id Course or bundle id.
+	 * @param PMPro_Level_Resolution_Operation|null $operation Optional checked operation.
 	 * @return void
 	 */
-	public static function on_unpublish( int $object_id ): void {
+	public static function on_unpublish( int $object_id, ?PMPro_Level_Resolution_Operation $operation = null ): void {
 		if ( $object_id <= 0 ) {
 			return;
 		}
-		$resolved    = PMPro_Level_Resolver::resolve( $object_id, true );
+		$resolved    = PMPro_Level_Resolver::resolve( $object_id, true, $operation );
 		$reverse_key = 'course-bundle' === get_post_type( $object_id ) ? 'tutorpress_bundle_id' : 'tutorpress_course_id';
 		global $wpdb;
 		if ( empty( $wpdb->pmpro_membership_levels ) ) {
@@ -186,7 +187,7 @@ class PMPro_Level_Sale_Rule {
 				continue;
 			}
 			$adopted = in_array( $level_id, $resolved['adopted'], true );
-			$owner   = function_exists( 'get_pmpro_membership_level_meta' ) ? get_pmpro_membership_level_meta( $level_id, $reverse_key, true ) : '';
+			$owner   = $operation ? (string) $object_id : ( function_exists( 'get_pmpro_membership_level_meta' ) ? get_pmpro_membership_level_meta( $level_id, $reverse_key, true ) : '' );
 			if ( $adopted && (string) $object_id !== (string) $owner ) {
 				continue;
 			}
@@ -205,17 +206,18 @@ class PMPro_Level_Sale_Rule {
 	 * @since 1.0.9
 	 *
 	 * @param int $object_id Course or bundle id.
+	 * @param PMPro_Level_Resolution_Operation|null $operation Optional checked operation.
 	 * @return void
 	 */
-	public static function on_publish( int $object_id ): void {
+	public static function on_publish( int $object_id, ?PMPro_Level_Resolution_Operation $operation = null ): void {
 		if ( $object_id <= 0 ) {
 			return;
 		}
-		$resolved = PMPro_Level_Resolver::resolve( $object_id, true );
+		$resolved = PMPro_Level_Resolver::resolve( $object_id, true, $operation );
 		$one_time = array_flip( $resolved['one_time'] );
 		foreach ( $resolved['owned'] as $level_id ) {
 			$level_id = (int) $level_id;
-			if ( 'unpublish' !== self::get_marker( $level_id ) ) {
+			if ( 'unpublish' !== ( $operation ? (string) $resolved['rows'][ $level_id ]['marker'] : self::get_marker( $level_id ) ) ) {
 				continue;
 			}
 			$kind = isset( $one_time[ $level_id ] ) ? 'one_time' : 'recurring';
@@ -239,19 +241,21 @@ class PMPro_Level_Sale_Rule {
 	 *
 	 * @param int    $object_id Course or bundle id.
 	 * @param string $kind      `one_time` or `recurring`.
+	 * @param PMPro_Level_Resolution_Operation|null $operation Optional checked operation.
 	 * @return int[] Level ids turned on or marked unpublish.
 	 */
-	public static function reactivate( int $object_id, string $kind ): array {
+	public static function reactivate( int $object_id, string $kind, ?PMPro_Level_Resolution_Operation $operation = null ): array {
 		$status = get_post_status( $object_id );
 		if ( 'trash' === $status || ! self::kind_offered( $object_id, $kind ) ) {
 			return array();
 		}
 		$on = array();
-		foreach ( self::in_extras_order( PMPro_Level_Resolver::resolve( $object_id, true ), $kind ) as $level_id ) {
+		$resolved = PMPro_Level_Resolver::resolve( $object_id, true, $operation );
+		foreach ( self::in_extras_order( $resolved, $kind ) as $level_id ) {
 			if ( 'one_time' === $kind && $on ) {
 				break;
 			}
-			if ( ! in_array( self::get_marker( $level_id ), array( 'switch', 'create' ), true ) ) {
+			if ( ! in_array( $operation ? (string) $resolved['rows'][ $level_id ]['marker'] : self::get_marker( $level_id ), array( 'switch', 'create' ), true ) ) {
 				continue;
 			}
 			if ( 'publish' !== $status ) {

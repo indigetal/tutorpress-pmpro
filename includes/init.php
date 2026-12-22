@@ -1304,7 +1304,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 */
 	private function apply_typed_live_deletes( $oid, $ids, $state = array() ) {
 		$oid = (int) $oid; $ids = array_values( array_unique( array_filter( array_map( 'intval', (array) $ids ) ) ) ); $out = array();
-		foreach ( $ids as $lid ) { $out[] = array( $lid, PMPro_Level_Removal::remove( $lid, $oid, 'switch' ) ); }
+		$operation = $state['operation'] ?? null;
+		if ( $operation && ( $operation->incomplete || $oid <= 0 || $operation->object_id !== $oid ) ) { $operation->fail(); }
+		foreach ( $ids as $lid ) { $out[] = array( $lid, PMPro_Level_Removal::remove( $lid, $oid, 'switch', $operation ) ); }
 		if ( self::removal_rows_allow_follow_up( $out ) && empty( array_filter( array_map( 'intval', (array) ( isset( $state['stale_ids'] ) ? $state['stale_ids'] : array() ) ) ) ) ) { self::delete_course_level_group_if_empty( $oid ); }
 		return $out;
 	}
@@ -1352,7 +1354,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$one_time = isset( $state['one_time_ids'] ) ? (array) $state['one_time_ids'] : array();
 		$recurring = isset( $state['recurring_ids'] ) ? (array) $state['recurring_ids'] : array();
 		$out = $this->apply_typed_live_deletes( $object_id, $one_time, $state );
-		if ( self::removal_rows_allow_follow_up( $out ) ) { PMPro_Level_Sale_Rule::reactivate( $object_id, 'recurring' ); $type = get_post_type( $object_id ); foreach ( $recurring as $rid ) { $rid = (int) $rid; if ( 'allowed' !== PMPro_Level_Deletion_Guard::evaluate( $rid, $object_id, $type ) ) { continue; } if ( ! self::add_level_to_course_group( $object_id, $rid, $post_type ) ) { break; } } }
+		if ( self::removal_rows_allow_follow_up( $out ) ) { PMPro_Level_Sale_Rule::reactivate( $object_id, 'recurring', $state['operation'] ?? null ); $type = get_post_type( $object_id ); foreach ( $recurring as $rid ) { $rid = (int) $rid; if ( 'allowed' !== PMPro_Level_Deletion_Guard::evaluate( $rid, $object_id, $type ) ) { continue; } if ( ! self::add_level_to_course_group( $object_id, $rid, $post_type ) ) { break; } } }
 		return $out;
 	}
 
@@ -1420,7 +1422,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		if ( self::removal_rows_allow_follow_up( $out ) ) {
 			$price = floatval( get_post_meta( $object_id, 'tutor_course_price', true ) );
 			if ( 'course-bundle' === $post_type && $price <= 0 ) { $price = floatval( $this->calculate_bundle_regular_price( $object_id ) ); }
-			list( $lid, $extra ) = self::one_time_survivor_and_extras( $object_id, $one_time ); foreach ( $extra as $xid ) { $out[] = array( $xid, PMPro_Level_Removal::remove( $xid, $object_id, 'retire' ) ); }
+			list( $lid, $extra ) = self::one_time_survivor_and_extras( $object_id, $one_time, $state['operation'] ?? null ); foreach ( $extra as $xid ) { $out[] = array( $xid, PMPro_Level_Removal::remove( $xid, $object_id, 'retire', $state['operation'] ?? null ) ); }
 			if ( $lid ) { if ( 'allowed' === PMPro_Level_Deletion_Guard::classify_relationship( $lid, $object_id, $post_type ) ) { $this->update_one_time_survivor_level( $lid ); $this->price_one_time_level( $object_id, $lid, $post_type, $price ); } }
 			elseif ( $price > 0 && array() === $one_time ) {
 				$lid = $this->insert_one_time_level( $object_id );
@@ -1450,13 +1452,15 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @since 1.0.9
 	 * @param int   $object_id Course or bundle post ID.
 	 * @param int[] $one_time  Unmarked one-time level IDs from discovery.
+	 * @param PMPro_Level_Resolution_Operation|null $operation Optional checked operation.
 	 * @return array{0: int, 1: int[]} Survivor ID (0 when none) and the extras to retire.
 	 */
-	private static function one_time_survivor_and_extras( $object_id, $one_time ) {
-		$own = PMPro_Level_Sale_Rule::in_extras_order( PMPro_Level_Resolver::resolve( (int) $object_id, true ), 'one_time' );
+	private static function one_time_survivor_and_extras( $object_id, $one_time, ?PMPro_Level_Resolution_Operation $operation = null ) {
+		$resolved = PMPro_Level_Resolver::resolve( (int) $object_id, true, $operation );
+		$own = PMPro_Level_Sale_Rule::in_extras_order( $resolved, 'one_time' );
 		$own = array_values( array_intersect( $own, array_map( 'intval', (array) $one_time ) ) );
-		$own = array_values( array_filter( $own, function ( $id ) { return in_array( PMPro_Level_Sale_Rule::get_marker( (int) $id ), array( '', 'unpublish' ), true ); } ) );
-		if ( ! $own ) { $own = PMPro_Level_Sale_Rule::reactivate( (int) $object_id, 'one_time' ); return array( (int) ( $own[0] ?? 0 ), array() ); }
+		$own = array_values( array_filter( $own, function ( $id ) use ( $operation, $resolved ) { return in_array( $operation ? (string) $resolved['rows'][ $id ]['marker'] : PMPro_Level_Sale_Rule::get_marker( (int) $id ), array( '', 'unpublish' ), true ); } ) );
+		if ( ! $own ) { $own = PMPro_Level_Sale_Rule::reactivate( (int) $object_id, 'one_time', $operation ); return array( (int) ( $own[0] ?? 0 ), array() ); }
 		return array( (int) $own[0], array_slice( $own, 1 ) );
 	}
 
@@ -1869,8 +1873,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$one_time = isset( $state['one_time_ids'] ) ? (array) $state['one_time_ids'] : array();
 		$recurring = isset( $state['recurring_ids'] ) ? (array) $state['recurring_ids'] : array();
 		
-		$existing_level_id = self::one_time_survivor_and_extras( $course_id, $one_time )[0];
-		PMPro_Level_Sale_Rule::reactivate( $course_id, 'recurring' );
+		$existing_level_id = self::one_time_survivor_and_extras( $course_id, $one_time, $state['operation'] ?? null )[0];
+		PMPro_Level_Sale_Rule::reactivate( $course_id, 'recurring', $state['operation'] ?? null );
 		// With no survivor and no unmarked one-time level, auto-create one (if price is set)
 		if ( ! $existing_level_id ) {
 			if ( array() === $one_time ) {
@@ -2360,9 +2364,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 *
 	 * @param int    $object_id   The course or bundle ID.
 	 * @param string $object_type 'course' or 'bundle'.
+	 * @param PMPro_Level_Resolution_Operation|null $operation Optional checked operation.
 	 * @return void
 	 */
-	private function auto_create_one_time_level( $object_id, $object_type ) {
+	private function auto_create_one_time_level( $object_id, $object_type, ?PMPro_Level_Resolution_Operation $operation = null ) {
 		// Only proceed if this is a course or bundle post.
 		$post_type = get_post_type( $object_id );
 		$valid_post_types = array( 'courses', 'course-bundle' );
@@ -2397,7 +2402,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 
 		$price_type = get_post_meta( $object_id, '_tutor_course_price_type', true );
-		$auto_create_state = array( 'stale_ids' => isset( $disc['stale_ids'] ) ? $disc['stale_ids'] : array() );
+		$auto_create_state = array( 'stale_ids' => isset( $disc['stale_ids'] ) ? $disc['stale_ids'] : array(), 'operation' => $operation );
 		if ( 'free' === $price_type ) { // listed live all via typed applicator; reconcile still runs.
 			$this->apply_typed_live_deletes( $object_id, $valid_ids, $auto_create_state ); return;
 		}
@@ -2417,9 +2422,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		$out = $this->apply_typed_live_deletes( $object_id, $recurring_ids, $auto_create_state );
 		if ( ! self::removal_rows_allow_follow_up( $out ) ) { return; }
-		list( $lid, $extra ) = self::one_time_survivor_and_extras( $object_id, $one_time_ids );
+		list( $lid, $extra ) = self::one_time_survivor_and_extras( $object_id, $one_time_ids, $operation );
 		if ( $lid ) {
-			foreach ( $extra as $xid ) { PMPro_Level_Removal::remove( $xid, $object_id, 'retire' ); }
+			foreach ( $extra as $xid ) { PMPro_Level_Removal::remove( $xid, $object_id, 'retire', $operation ); }
 			if ( 'allowed' === PMPro_Level_Deletion_Guard::classify_relationship( $lid, $object_id, $post_type ) ) {
 				$this->update_one_time_survivor_level( $lid );
 				$this->price_one_time_level( $object_id, $lid, $post_type, floatval( $regular_price ) );
