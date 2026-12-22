@@ -660,6 +660,39 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 	}
 
+	/** Queue the single shutdown reconcile of this object with the chosen writer and source. */
+	private function queue_shutdown_reconcile( int $object_id, string $writer, string $source ): void {
+		add_action( 'shutdown', function () use ( $object_id, $writer, $source ) {
+			// Take first so a written object discards its pending save; null is an aborted save.
+			$operation = $this->take_pending_operation( $object_id );
+			if ( $operation && ! isset( $this->reconcile_written[ $object_id ] ) ) {
+				$this->{$writer}( $object_id, array( 'source' => $source ), $operation );
+			}
+		}, 999 );
+	}
+
+	/** Run early save work: a checked failure stays on the pending operation; anything else aborts the save and rethrows. */
+	private function run_early_save_work( int $object_id, PMPro_Level_Resolution_Operation $operation, callable $work ): void {
+		try {
+			$work();
+		} catch ( PMPro_Level_Resolution_Failure $e ) {
+			// The operation is already incomplete; reconcile reports it once.
+		} catch ( \Throwable $t ) {
+			$this->abort_pending_operation( $object_id, $operation );
+			throw $t;
+		}
+	}
+
+	/** Bind this object's save to the REST request at priority 10 and run auto-create with it; an aborted save does not run. */
+	private function dispatch_auto_create( int $object_id, string $object_type, \WP_REST_Request $request ): void {
+		$operation = $this->bind_pending_operation( $object_id, $request );
+		if ( $operation ) {
+			$this->run_early_save_work( $object_id, $operation, function () use ( $object_id, $object_type, $operation ) {
+				$this->auto_create_one_time_level( $object_id, $object_type, $operation );
+			} );
+		}
+	}
+
 	/**
 	 * Auto-create a one-time PMPro level for courses when selling_option is one_time.
 	 *
@@ -692,11 +725,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @param bool            $creating
 	 * @return void
 	 */
-	public function reconcile_course_levels_rest( $post, $request, $creating ) {
+	public function reconcile_course_levels_rest( $post, \WP_REST_Request $request, $creating ) {
 		$course_id = is_object( $post ) ? (int) $post->ID : (int) $post;
 
 		$this->reconcile_written[ $course_id ] = true;
-		$this->reconcile_course_levels( $course_id, array( 'source' => 'rest_direct' ) );
+		$operation = $this->take_pending_operation( $course_id, $request );
+		if ( $operation ) { $this->reconcile_course_levels( $course_id, array( 'source' => 'rest_direct' ), $operation ); }
 	}
 
 	/**
@@ -714,12 +748,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 		// Schedule reconciliation on shutdown (prevent duplicates with tracking array)
 		if ( ! isset( $this->reconcile_scheduled[ $post_id ] ) ) {
 			$this->reconcile_scheduled[ $post_id ] = true;
-			
-			add_action( 'shutdown', function() use ( $post_id ) {
-				if ( ! isset( $this->reconcile_written[ $post_id ] ) ) {
-					$this->reconcile_course_levels( (int) $post_id, array( 'source' => 'shutdown' ) );
-				}
-			}, 999 );
+
+			$this->queue_shutdown_reconcile( (int) $post_id, 'reconcile_course_levels', 'shutdown' );
 		}
 	}
 
@@ -741,12 +771,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 			// Schedule reconciliation on shutdown (prevent duplicates with tracking array)
 			if ( ! isset( $this->reconcile_scheduled[ $post->ID ] ) ) {
 				$this->reconcile_scheduled[ $post->ID ] = true;
-				
-				add_action( 'shutdown', function() use ( $post ) {
-					if ( ! isset( $this->reconcile_written[ $post->ID ] ) ) {
-						$this->reconcile_course_levels( (int) $post->ID, array( 'source' => 'shutdown' ) );
-					}
-				}, 999 );
+
+				$this->queue_shutdown_reconcile( (int) $post->ID, 'reconcile_course_levels', 'shutdown' );
 			}
 		} elseif ( 'publish' === $old_status && 'publish' !== $new_status ) {
 			PMPro_Level_Sale_Rule::on_unpublish( (int) $post->ID );
@@ -761,15 +787,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @param bool            $creating
 	 * @return void
 	 */
-	public function reconcile_bundle_levels_rest( $post, $request, $creating ) {
+	public function reconcile_bundle_levels_rest( $post, \WP_REST_Request $request, $creating ) {
 		$bundle_id = is_object( $post ) ? (int) $post->ID : (int) $post;
 
 		$this->reconcile_scheduled[ $bundle_id ] = true;
 		$this->reconcile_written[ $bundle_id ] = true;
-		
+
 		$ctx = array( 'source' => 'rest_direct' );
-		
-		$this->reconcile_bundle_levels( $bundle_id, $ctx );
+
+		$operation = $this->take_pending_operation( $bundle_id, $request );
+		if ( $operation ) { $this->reconcile_bundle_levels( $bundle_id, $ctx, $operation ); }
 	}
 
 	/**
@@ -788,11 +815,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			return;
 		}
 		$this->reconcile_scheduled[ $post_id ] = true;
-		add_action( 'shutdown', function() use ( $post_id ) {
-			if ( ! isset( $this->reconcile_written[ $post_id ] ) ) {
-				$this->reconcile_bundle_levels( (int) $post_id, array( 'source' => 'save_post' ) );
-			}
-		}, 999 );
+		$this->queue_shutdown_reconcile( (int) $post_id, 'reconcile_bundle_levels', 'save_post' );
 	}
 
 	/**
@@ -817,11 +840,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			// Schedule reconciliation on shutdown (prevent duplicates with tracking array)
 			if ( ! isset( $this->reconcile_scheduled[ $post->ID ] ) ) {
 				$this->reconcile_scheduled[ $post->ID ] = true;
-				add_action( 'shutdown', function() use ( $post ) {
-					if ( ! isset( $this->reconcile_written[ $post->ID ] ) ) {
-						$this->reconcile_bundle_levels( (int) $post->ID, array( 'source' => 'status_transition' ) );
-					}
-				}, 999 );
+				$this->queue_shutdown_reconcile( (int) $post->ID, 'reconcile_bundle_levels', 'status_transition' );
 			}
 		} elseif ( 'publish' === $old_status && 'publish' !== $new_status ) {
 			PMPro_Level_Sale_Rule::on_unpublish( (int) $post->ID );
