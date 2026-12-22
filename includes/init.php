@@ -701,8 +701,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @param bool            $creating True when creating a post, false when updating.
 	 * @return void
 	 */
-	public function auto_create_one_time_level_for_course( $post, $request, $creating ) {
-		$this->auto_create_one_time_level( $post->ID, 'course' );
+	public function auto_create_one_time_level_for_course( $post, \WP_REST_Request $request, $creating ) {
+		$this->dispatch_auto_create( (int) $post->ID, 'course', $request );
 	}
 
 	/**
@@ -713,8 +713,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @param bool            $creating True when creating a post, false when updating.
 	 * @return void
 	 */
-	public function auto_create_one_time_level_for_bundle( $post, $request, $creating ) {
-		$this->auto_create_one_time_level( $post->ID, 'bundle' );
+	public function auto_create_one_time_level_for_bundle( $post, \WP_REST_Request $request, $creating ) {
+		$this->dispatch_auto_create( (int) $post->ID, 'bundle', $request );
 	}
 
 	/**
@@ -765,8 +765,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 		if ( ! $post || 'courses' !== get_post_type( $post ) ) {
 			return;
 		}
+		$operation = $this->start_pending_operation( (int) $post->ID );
 		if ( 'publish' === $new_status && 'publish' !== $old_status ) {
-			PMPro_Level_Sale_Rule::on_publish( (int) $post->ID );
+			$this->run_early_save_work( (int) $post->ID, $operation, function () use ( $post, $operation ) { PMPro_Level_Sale_Rule::on_publish( (int) $post->ID, $operation ); } );
 
 			// Schedule reconciliation on shutdown (prevent duplicates with tracking array)
 			if ( ! isset( $this->reconcile_scheduled[ $post->ID ] ) ) {
@@ -775,7 +776,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 				$this->queue_shutdown_reconcile( (int) $post->ID, 'reconcile_course_levels', 'shutdown' );
 			}
 		} elseif ( 'publish' === $old_status && 'publish' !== $new_status ) {
-			PMPro_Level_Sale_Rule::on_unpublish( (int) $post->ID );
+			$this->run_early_save_work( (int) $post->ID, $operation, function () use ( $post, $operation ) { PMPro_Level_Sale_Rule::on_unpublish( (int) $post->ID, $operation ); } );
 		}
 	}
 
@@ -830,8 +831,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 		if ( ! $post || 'course-bundle' !== get_post_type( $post ) ) {
 			return;
 		}
+		$operation = $this->start_pending_operation( (int) $post->ID );
 		if ( 'publish' === $new_status && 'publish' !== $old_status ) {
-			PMPro_Level_Sale_Rule::on_publish( (int) $post->ID );
+			$this->run_early_save_work( (int) $post->ID, $operation, function () use ( $post, $operation ) { PMPro_Level_Sale_Rule::on_publish( (int) $post->ID, $operation ); } );
 
 			// Skip reconciliation if this is a REST request (REST hook will handle it)
 			if ( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
@@ -843,7 +845,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 				$this->queue_shutdown_reconcile( (int) $post->ID, 'reconcile_bundle_levels', 'status_transition' );
 			}
 		} elseif ( 'publish' === $old_status && 'publish' !== $new_status ) {
-			PMPro_Level_Sale_Rule::on_unpublish( (int) $post->ID );
+			$this->run_early_save_work( (int) $post->ID, $operation, function () use ( $post, $operation ) { PMPro_Level_Sale_Rule::on_unpublish( (int) $post->ID, $operation ); } );
 		}
 	}
 
@@ -1237,13 +1239,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		try {
 		// Load this object's levels and omit those marked switch or retire.
-		if ( $operation && ( $operation->incomplete || $operation->object_id !== $course_id ) ) { $operation->fail(); }
+		$operation ??= new PMPro_Level_Resolution_Operation( $course_id ); if ( $operation->incomplete || $operation->object_id !== $course_id ) { $operation->fail(); }
 		$disc = $this->discover_pmpro_levels( $course_id, 'reconcile_course', $operation );
-		if ( ! empty( $disc['incomplete'] ) ) { if ( $operation ) { $operation->fail(); } throw new PMPro_Level_Resolution_Failure(); }
+		if ( ! empty( $disc['incomplete'] ) ) { $operation->fail(); }
 		$marked = array_map( 'intval', array_merge( (array) $disc['marked_one_time_ids'], (array) $disc['marked_recurring_ids'] ) );
 		$one_time_ids = array_values( array_diff( array_map( 'intval', (array) $disc['one_time_ids'] ), $marked ) );
 		$recurring_ids = array_values( array_diff( array_map( 'intval', (array) $disc['recurring_ids'] ), $marked ) );
-		$state = array( 'valid_ids' => array_values( array_merge( $one_time_ids, $recurring_ids ) ), 'one_time_ids' => $one_time_ids, 'recurring_ids' => $recurring_ids, 'stale_ids' => $disc['stale_ids'], 'marked_one_time_ids' => (array) $disc['marked_one_time_ids'], 'marked_recurring_ids' => (array) $disc['marked_recurring_ids'] );
+		$state = array( 'valid_ids' => array_values( array_merge( $one_time_ids, $recurring_ids ) ), 'one_time_ids' => $one_time_ids, 'recurring_ids' => $recurring_ids, 'stale_ids' => $disc['stale_ids'], 'marked_one_time_ids' => (array) $disc['marked_one_time_ids'], 'marked_recurring_ids' => (array) $disc['marked_recurring_ids'], 'operation' => $operation );
 		
 		// Read course pricing context from post meta (use standard Tutor Core meta keys)
 		$selling_option = get_post_meta( $course_id, 'tutor_course_selling_option', true );
@@ -1301,13 +1303,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$did_work = false;
 		try {
 		// Load this object's levels and omit those marked switch or retire.
-		if ( $operation && ( $operation->incomplete || $operation->object_id !== $bundle_id ) ) { $operation->fail(); }
+		$operation ??= new PMPro_Level_Resolution_Operation( $bundle_id ); if ( $operation->incomplete || $operation->object_id !== $bundle_id ) { $operation->fail(); }
 		$disc = $this->discover_pmpro_levels( $bundle_id, 'reconcile_bundle', $operation );
-		if ( ! empty( $disc['incomplete'] ) ) { if ( $operation ) { $operation->fail(); } throw new PMPro_Level_Resolution_Failure(); }
+		if ( ! empty( $disc['incomplete'] ) ) { $operation->fail(); }
 		$marked = array_map( 'intval', array_merge( (array) $disc['marked_one_time_ids'], (array) $disc['marked_recurring_ids'] ) );
 		$one_time_ids = array_values( array_diff( array_map( 'intval', (array) $disc['one_time_ids'] ), $marked ) );
 		$recurring_ids = array_values( array_diff( array_map( 'intval', (array) $disc['recurring_ids'] ), $marked ) );
-		$state = array( 'valid_ids' => array_values( array_merge( $one_time_ids, $recurring_ids ) ), 'one_time_ids' => $one_time_ids, 'recurring_ids' => $recurring_ids, 'stale_ids' => $disc['stale_ids'], 'marked_one_time_ids' => (array) $disc['marked_one_time_ids'], 'marked_recurring_ids' => (array) $disc['marked_recurring_ids'] );
+		$state = array( 'valid_ids' => array_values( array_merge( $one_time_ids, $recurring_ids ) ), 'one_time_ids' => $one_time_ids, 'recurring_ids' => $recurring_ids, 'stale_ids' => $disc['stale_ids'], 'marked_one_time_ids' => (array) $disc['marked_one_time_ids'], 'marked_recurring_ids' => (array) $disc['marked_recurring_ids'], 'operation' => $operation );
 		
 		// Read bundle pricing context from post meta.
 		$selling_option = get_post_meta( $bundle_id, 'tutor_course_selling_option', true );

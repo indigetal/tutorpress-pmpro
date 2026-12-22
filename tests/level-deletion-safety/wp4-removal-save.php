@@ -44,6 +44,25 @@ try {
 	$on = $wpdb->get_var( $wpdb->prepare( $sql, $keep ) );
 	$ok = 'retire' === $mk && 'active' === $st && false === $q && '' === $keep_mk && '1' === $on;
 	tutorpress_pmpro_lds_assert( $ok, 'extra-retire' );
+	$pc = $base + 3; $rec = $base + 25; $lo = $base + 26; $hi = $base + 27;
+	tpwp4_post( $pc, 'courses', 'publish', 'one_time' ); update_post_meta( $pc, 'tutor_course_price', '15' );
+	tpwp4_level( $rec, 10, 1, 1, '' ); tpwp4_level( $lo, 0, 0, 1, '' ); tpwp4_level( $hi, 0, 0, 1, '' );
+	$wpdb->update( $wpdb->pmpro_membership_levels, array( 'name' => "tpwp4-$lo (One-time)" ), array( 'id' => $lo ) );
+	foreach ( array( $rec, $lo, $hi ) as $id ) { tpwp4_page( $id, $pc ); }
+	foreach ( array( $rec, $hi ) as $id ) { update_pmpro_membership_level_meta( $id, 'tutorpress_course_id', $pc ); }
+	tpwp4_member( $u, $lo, null ); tpwp4_member( $u, $hi, null ); $init->reconcile_course_levels( $pc );
+	$sql = "SELECT CONCAT( id, ':', allow_signups ) FROM {$wpdb->pmpro_membership_levels} WHERE id IN ( %d, %d )";
+	$on = $wpdb->get_col( $wpdb->prepare( $sql . ' ORDER BY id', $lo, $hi ) );
+	$sql = "SELECT initial_payment FROM {$wpdb->pmpro_membership_levels} WHERE id = %d";
+	$mark = function ( $id ) { return get_pmpro_membership_level_meta( $id, 'tutorpress_signups_off_by', true ); };
+	tutorpress_pmpro_lds_assert(
+		array( $lo . ':0', $hi . ':1' ) === $on
+		&& 15.0 === (float) $wpdb->get_var( $wpdb->prepare( $sql, $hi ) )
+		&& '' === $mark( $hi )
+		&& 'retire' === $mark( $lo )
+		&& (string) $pc === (string) get_pmpro_membership_level_meta( $lo, 'tutorpress_course_id', true ),
+		'owned-before-adopted'
+	);
 	tutorpress_pmpro_lds_assert( array() === $GLOBALS['tpwp4']['http'], 'no-http' );
 	tutorpress_pmpro_lds_pass( 'wp4-removal-save' );
 } catch ( Throwable $ex ) {
