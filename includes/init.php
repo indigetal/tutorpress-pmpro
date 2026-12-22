@@ -1202,9 +1202,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 *
 	 * @param int   $course_id
 	 * @param array $ctx Optional context
+	 * @param PMPro_Level_Resolution_Operation|null $operation Optional checked save operation.
 	 * @return void
 	 */
-	public function reconcile_course_levels( $course_id, $ctx = array() ) {
+	public function reconcile_course_levels( $course_id, $ctx = array(), ?PMPro_Level_Resolution_Operation $operation = null ) {
 		$course_id = (int) $course_id;
 		$src = is_array( $ctx ) && isset( $ctx['source'] ) ? $ctx['source'] : 'scheduled';
 
@@ -1217,7 +1218,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		try {
 		// Load this object's levels and omit those marked switch or retire.
-		$disc = $this->discover_pmpro_levels( $course_id, 'reconcile_course' ); if ( ! empty( $disc['incomplete'] ) ) { $this->report_reconcile_result( array( 'object_id' => $course_id, 'branch' => ( 'free' === get_post_meta( $course_id, '_tutor_course_price_type', true ) ) ? 'free' : (string) get_post_meta( $course_id, 'tutor_course_selling_option', true ), 'intent' => array( 'selling_option' => get_post_meta( $course_id, 'tutor_course_selling_option', true ), 'price_type' => get_post_meta( $course_id, '_tutor_course_price_type', true ) ), 'reason' => 'incomplete_discovery' ) ); return; }
+		if ( $operation && ( $operation->incomplete || $operation->object_id !== $course_id ) ) { $operation->fail(); }
+		$disc = $this->discover_pmpro_levels( $course_id, 'reconcile_course', $operation );
+		if ( ! empty( $disc['incomplete'] ) ) { if ( $operation ) { $operation->fail(); } throw new PMPro_Level_Resolution_Failure(); }
 		$marked = array_map( 'intval', array_merge( (array) $disc['marked_one_time_ids'], (array) $disc['marked_recurring_ids'] ) );
 		$one_time_ids = array_values( array_diff( array_map( 'intval', (array) $disc['one_time_ids'] ), $marked ) );
 		$recurring_ids = array_values( array_diff( array_map( 'intval', (array) $disc['recurring_ids'] ), $marked ) );
@@ -1248,6 +1251,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 			$this->handle_both_and_all_branch( $course_id, $state );
 		}
 		$this->clean_up_stale_level_ids( $course_id, $state );
+		} catch ( PMPro_Level_Resolution_Failure $e ) {
+			// Prior, discovery or checked branch failure: one incomplete report and no further writes.
+			$this->report_reconcile_result( array( 'object_id' => $course_id, 'branch' => ( 'free' === get_post_meta( $course_id, '_tutor_course_price_type', true ) ) ? 'free' : (string) get_post_meta( $course_id, 'tutor_course_selling_option', true ), 'intent' => array( 'selling_option' => get_post_meta( $course_id, 'tutor_course_selling_option', true ), 'price_type' => get_post_meta( $course_id, '_tutor_course_price_type', true ) ), 'reason' => 'incomplete_discovery' ) );
 		} finally {
 			// Always cleanup lock, even if exception or early return
 			delete_transient( $lock_key );
@@ -1259,9 +1265,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 *
 	 * @param int   $bundle_id
 	 * @param array $ctx Optional context
+	 * @param PMPro_Level_Resolution_Operation|null $operation Optional checked save operation.
 	 * @return void
 	 */
-	public function reconcile_bundle_levels( $bundle_id, $ctx = array() ) {
+	public function reconcile_bundle_levels( $bundle_id, $ctx = array(), ?PMPro_Level_Resolution_Operation $operation = null ) {
 		$bundle_id = (int) $bundle_id;
 		$src = is_array( $ctx ) && isset( $ctx['source'] ) ? $ctx['source'] : 'scheduled';
 
@@ -1275,7 +1282,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$did_work = false;
 		try {
 		// Load this object's levels and omit those marked switch or retire.
-		$disc = $this->discover_pmpro_levels( $bundle_id, 'reconcile_bundle' ); if ( ! empty( $disc['incomplete'] ) ) { $this->report_reconcile_result( array( 'object_id' => $bundle_id, 'branch' => ( 'free' === get_post_meta( $bundle_id, '_tutor_course_price_type', true ) ) ? 'free' : (string) get_post_meta( $bundle_id, 'tutor_course_selling_option', true ), 'intent' => array( 'selling_option' => get_post_meta( $bundle_id, 'tutor_course_selling_option', true ), 'price_type' => get_post_meta( $bundle_id, '_tutor_course_price_type', true ) ), 'reason' => 'incomplete_discovery' ) ); $did_work = true; return; }
+		if ( $operation && ( $operation->incomplete || $operation->object_id !== $bundle_id ) ) { $operation->fail(); }
+		$disc = $this->discover_pmpro_levels( $bundle_id, 'reconcile_bundle', $operation );
+		if ( ! empty( $disc['incomplete'] ) ) { if ( $operation ) { $operation->fail(); } throw new PMPro_Level_Resolution_Failure(); }
 		$marked = array_map( 'intval', array_merge( (array) $disc['marked_one_time_ids'], (array) $disc['marked_recurring_ids'] ) );
 		$one_time_ids = array_values( array_diff( array_map( 'intval', (array) $disc['one_time_ids'] ), $marked ) );
 		$recurring_ids = array_values( array_diff( array_map( 'intval', (array) $disc['recurring_ids'] ), $marked ) );
@@ -1318,6 +1327,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 			$did_work = true;
 		}
 		$this->clean_up_stale_level_ids( $bundle_id, $state );
+		} catch ( PMPro_Level_Resolution_Failure $e ) {
+			// Prior, discovery or checked branch failure: one incomplete report and no further writes.
+			$this->report_reconcile_result( array( 'object_id' => $bundle_id, 'branch' => ( 'free' === get_post_meta( $bundle_id, '_tutor_course_price_type', true ) ) ? 'free' : (string) get_post_meta( $bundle_id, 'tutor_course_selling_option', true ), 'intent' => array( 'selling_option' => get_post_meta( $bundle_id, 'tutor_course_selling_option', true ), 'price_type' => get_post_meta( $bundle_id, '_tutor_course_price_type', true ) ), 'reason' => 'incomplete_discovery' ) ); $did_work = true;
 		} finally {
 			// No-op runs release the lock so a follow-up save can reconcile; real work keeps the lock for TTL.
 			if ( ! $did_work ) {
@@ -2004,9 +2016,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 *
 	 * @param int    $object_id Object post ID.
 	 * @param string $mode      Required discovery mode.
+	 * @param PMPro_Level_Resolution_Operation|null $operation Optional checked operation of a reconcile writer.
 	 * @return array
 	 */
-	public function discover_pmpro_levels( $object_id, $mode ) {
+	public function discover_pmpro_levels( $object_id, $mode, ?PMPro_Level_Resolution_Operation $operation = null ) {
 		$inc = array( 'incomplete' => true, 'ids' => array(), 'stale_ids' => array(), 'rows' => array(), 'one_time_ids' => array(), 'recurring_ids' => array(), 'marked_one_time_ids' => array(), 'marked_recurring_ids' => array() );
 		if ( ! in_array( $mode, array( 'permanent_course', 'permanent_bundle', 'reconcile_course', 'reconcile_bundle', 'auto_create' ), true ) ) { return $inc; }
 		global $wpdb;

@@ -86,7 +86,23 @@ try {
 	$w = $lid + 14; $wpdb->insert( $wpdb->pmpro_membership_levels, array( 'id' => $w, 'name' => 'tp12a3-' . $w, 'description' => '', 'confirmation' => '', 'initial_payment' => 0, 'billing_amount' => 0, 'cycle_number' => 0, 'cycle_period' => '', 'billing_limit' => 0, 'trial_amount' => 0, 'trial_limit' => 0, 'allow_signups' => 0 ) ); $wpdb->insert( $wpdb->pmpro_memberships_pages, array( 'membership_id' => $w, 'page_id' => $h ) ); $wpdb->insert( $lm, array( 'pmpro_membership_level_id' => $w, 'meta_key' => 'tutorpress_managed', 'meta_value' => '1' ) ); $wpdb->insert( $lm, array( 'pmpro_membership_level_id' => $w, 'meta_key' => 'tutorpress_course_id', 'meta_value' => (string) $h ) );
 	update_post_meta( $lid + 8, '_tutor_course_price_type', 'free' ); $wpdb->insert( $wpdb->pmpro_memberships_pages, array( 'membership_id' => $lid + 13, 'page_id' => $lid + 8 ) );
 	$srcf = function( $n ) use ( $i ) { $m = new ReflectionMethod( $i, $n ); $m->setAccessible( true ); return implode( '', array_slice( file( $m->getFileName() ), $m->getStartLine() - 1, $m->getEndLine() - $m->getStartLine() + 1 ) ); };
-	$cs = file_get_contents( dirname( __DIR__, 2 ) . '/includes/init.php' ); tutorpress_pmpro_lds_assert( false !== strpos( $srcf( 'reconcile_course_levels' ), "discover_pmpro_levels( \$course_id, 'reconcile_course' )" ) && false !== strpos( $srcf( 'reconcile_bundle_levels' ), "discover_pmpro_levels( \$bundle_id, 'reconcile_bundle' )" ) && false === strpos( $cs, '$this->get_course_pmpro_state(' ) && false === strpos( $cs, '$this->get_bundle_pmpro_state(' ) && false === strpos( $srcf( 'reconcile_course_levels' ), "\$state['valid_ids']" ) && false === strpos( $srcf( 'reconcile_bundle_levels' ), "\$state['valid_ids']" ) && false === strpos( $srcf( 'handle_free_branch' ), 'delete_post_meta' ) && false === strpos( $srcf( 'handle_membership_branch' ), 'delete_post_meta' ) && false === strpos( $srcf( 'handle_subscription_branch' ), 'update_post_meta' ) && false === strpos( $srcf( 'handle_one_time_branch' ), 'delete_post_meta' ) && false === strpos( $srcf( 'handle_one_time_branch' ), "update_post_meta( \$object_id, '_tutorpress_pmpro_levels', array( \$level_id ) )" ) && false === strpos( $srcf( 'handle_both_and_all_branch' ), '$all_ids' ), '13a1-src' );
+	$cs = file_get_contents( dirname( __DIR__, 2 ) . '/includes/init.php' );
+	tutorpress_pmpro_lds_assert(
+		false !== strpos( $srcf( 'reconcile_course_levels' ), "discover_pmpro_levels( \$course_id, 'reconcile_course'" )
+		&& false !== strpos( $srcf( 'reconcile_bundle_levels' ), "discover_pmpro_levels( \$bundle_id, 'reconcile_bundle'" )
+		&& false === strpos( $cs, '$this->get_course_pmpro_state(' )
+		&& false === strpos( $cs, '$this->get_bundle_pmpro_state(' )
+		&& false === strpos( $srcf( 'reconcile_course_levels' ), "\$state['valid_ids']" )
+		&& false === strpos( $srcf( 'reconcile_bundle_levels' ), "\$state['valid_ids']" )
+		&& false === strpos( $srcf( 'handle_free_branch' ), 'delete_post_meta' )
+		&& false === strpos( $srcf( 'handle_membership_branch' ), 'delete_post_meta' )
+		&& false === strpos( $srcf( 'handle_subscription_branch' ), 'update_post_meta' )
+		&& false === strpos( $srcf( 'handle_one_time_branch' ), 'delete_post_meta' )
+		&& false === strpos( $srcf( 'handle_one_time_branch' ),
+			"update_post_meta( \$object_id, '_tutorpress_pmpro_levels', array( \$level_id ) )" )
+		&& false === strpos( $srcf( 'handle_both_and_all_branch' ), '$all_ids' ),
+		'13a1-src'
+	);
 	$hm = get_post_meta( $h, '_tutorpress_pmpro_levels', true ); $wex = $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $lid + 14 ) ); unset( $wpdb->pmpro_memberships_pages ); $i->reconcile_course_levels( $h ); $wpdb->pmpro_memberships_pages = $GLOBALS['tutorpress_pmpro_lds_reg']['wpdb']['pmpro_memberships_pages']; tutorpress_pmpro_lds_assert( $hm === get_post_meta( $h, '_tutorpress_pmpro_levels', true ) && (string) $wex === (string) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $lid + 14 ) ), 'inc-nomut' );
 	delete_post_meta( $h, 'tutor_course_selling_option' ); delete_post_meta( $h, '_tutor_course_price_type' ); update_post_meta( $h, '_tutorpress_pmpro_levels', array( $lid + 3, $lid + 14 ) ); $i->reconcile_course_levels( $h ); tutorpress_pmpro_lds_assert( array( $lid + 14 ) === array_map( 'intval', (array) get_post_meta( $h, '_tutorpress_pmpro_levels', true ) ) && (string) ( $lid + 14 ) === (string) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $lid + 14 ) ), 'keep-meta' ); update_post_meta( $h, '_tutorpress_pmpro_levels', array( $lid + 3, $lid + 14 ) );
 	tutorpress_pmpro_lds_pass( '13A1' );
