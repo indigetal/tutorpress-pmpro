@@ -36,6 +36,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	private $reconcile_scheduled = array();
 	private $reconcile_written = array();
 	private $permanent_delete_freeze = array();
+	/** Pending save per object: its operation (null once aborted) and bound REST request. */
+	private $pending_operations = array();
 
 	/**
 	 * Constructor
@@ -118,6 +120,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 		add_action( 'rest_after_insert_courses', array( $this, 'reconcile_course_levels_rest' ), 20, 3 );
 		add_action( 'save_post_courses', array( $this, 'schedule_reconcile_course_levels' ), 999, 3 );
 		add_action( 'transition_post_status', array( $this, 'maybe_reconcile_on_status' ), 20, 3 );
+		// After the reconcile closures, discard pending saves no consumer took. No reconcile or writes.
+		add_action( 'shutdown', function () { $this->pending_operations = array(); }, 1000 );
 		add_filter( 'pre_delete_post', array( $this, 'veto_permanent_pmpro_delete' ), 10, 3 );
 		add_action( 'before_delete_post', array( $this, 'delete_course_levels_on_delete' ), 10, 1 );
 
@@ -615,6 +619,45 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 
 		return $pre_option;
+	}
+
+	/** Start a fresh operation for a save of this object, replacing any superseded pending one. */
+	private function start_pending_operation( int $object_id, ?\WP_REST_Request $request = null ): PMPro_Level_Resolution_Operation {
+		$operation = new PMPro_Level_Resolution_Operation( $object_id );
+		$this->pending_operations[ $object_id ] = array( 'operation' => $operation, 'request' => $request );
+		return $operation;
+	}
+
+	/** This object's pending entry when unbound, bound to this request, or requested by shutdown (null). */
+	private function matching_pending_operation( int $object_id, ?\WP_REST_Request $request ): ?array {
+		$entry = $this->pending_operations[ $object_id ] ?? null;
+		return $entry && ( null === $request || null === $entry['request'] || $request === $entry['request'] ) ? $entry : null;
+	}
+
+	/** Bind this object's pending save to the REST request, or start one; null when that save aborted. */
+	private function bind_pending_operation( int $object_id, \WP_REST_Request $request ): ?PMPro_Level_Resolution_Operation {
+		if ( null === $this->matching_pending_operation( $object_id, $request ) ) {
+			return $this->start_pending_operation( $object_id, $request );
+		}
+		$this->pending_operations[ $object_id ]['request'] = $request;
+		return $this->pending_operations[ $object_id ]['operation'];
+	}
+
+	/** Take the pending save once, fresh if none matches, null if aborted. Only queued shutdown closures pass null. */
+	private function take_pending_operation( int $object_id, ?\WP_REST_Request $request = null ): ?PMPro_Level_Resolution_Operation {
+		$entry = $this->matching_pending_operation( $object_id, $request );
+		if ( null === $entry ) {
+			return new PMPro_Level_Resolution_Operation( $object_id );
+		}
+		unset( $this->pending_operations[ $object_id ] );
+		return $entry['operation'];
+	}
+
+	/** Mark this save aborted so no queued continuation restarts it, unless a newer save replaced it. */
+	private function abort_pending_operation( int $object_id, PMPro_Level_Resolution_Operation $operation ): void {
+		if ( $operation === ( $this->pending_operations[ $object_id ]['operation'] ?? null ) ) {
+			$this->pending_operations[ $object_id ]['operation'] = null;
+		}
 	}
 
 	/**
