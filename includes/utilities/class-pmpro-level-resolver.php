@@ -11,6 +11,18 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+/** State shared by checked resolutions for one object. */
+class PMPro_Level_Resolution_Operation {
+	public int $object_id;
+	public array $adopted = array();
+	public bool $incomplete = false;
+	public function __construct( int $object_id ) { $this->object_id = $object_id; }
+	public function fail(): void { $this->incomplete = true; throw new PMPro_Level_Resolution_Failure(); }
+}
+
+/** Signals an incomplete checked resolution. */
+class PMPro_Level_Resolution_Failure extends \RuntimeException {}
+
 /**
  * Collects PMPro level ids for a course or bundle and splits them by kind.
  *
@@ -29,9 +41,10 @@ class PMPro_Level_Resolver {
 	 *
 	 * @param int  $object_id Course or bundle id.
 	 * @param bool $adopt     Write this type's reverse key on each adopted level.
-	 * @return array{one_time: int[], recurring: int[], owned: int[], adopted: int[], shared: int[]}
+	 * @param PMPro_Level_Resolution_Operation|null $operation Optional checked operation.
+	 * @return array Level lists; checked calls also contain original_ids in source order.
 	 */
-	public static function resolve( int $object_id, bool $adopt = false ): array {
+	public static function resolve( int $object_id, bool $adopt = false, ?PMPro_Level_Resolution_Operation $operation = null ): array {
 		$out = array(
 			'one_time'  => array(),
 			'recurring' => array(),
@@ -39,29 +52,41 @@ class PMPro_Level_Resolver {
 			'adopted'   => array(),
 			'shared'    => array(),
 		);
-		$object_id = absint( $object_id );
-		$post_type = $object_id > 0 ? get_post_type( $object_id ) : '';
+		global $wpdb;
+		if ( $operation ) {
+			if ( $operation->incomplete || $object_id <= 0 || $operation->object_id !== $object_id || empty( $wpdb->posts ) ) { $operation->fail(); }
+			$wpdb->last_error = '';
+			$post_type = $wpdb->get_var( $wpdb->prepare( "SELECT post_type FROM {$wpdb->posts} WHERE ID = %d", $object_id ) );
+			if ( '' !== (string) $wpdb->last_error || ! in_array( $post_type, array( 'courses', 'course-bundle' ), true ) ) { $operation->fail(); }
+		} else {
+			$object_id = absint( $object_id );
+			$post_type = $object_id > 0 ? get_post_type( $object_id ) : '';
+		}
 		if ( 'courses' !== $post_type && 'course-bundle' !== $post_type ) {
 			return $out;
 		}
 
-		global $wpdb;
 		$ids = array();
+		if ( $operation && empty( $wpdb->pmpro_memberships_pages ) ) { $operation->fail(); }
 		if ( ! empty( $wpdb->pmpro_memberships_pages ) ) {
+			if ( $operation ) { $wpdb->last_error = ''; }
 			$pages = $wpdb->get_col(
 				$wpdb->prepare(
 					"SELECT membership_id FROM {$wpdb->pmpro_memberships_pages} WHERE page_id = %d",
 					$object_id
 				)
 			);
-			$ids = array_merge( $ids, array_map( 'absint', (array) $pages ) );
+			if ( $operation && ( '' !== (string) $wpdb->last_error || ! is_array( $pages ) ) ) { $operation->fail(); }
+			$ids = array_merge( $ids, array_map( $operation ? 'intval' : 'absint', (array) $pages ) );
 		}
-		$list = get_post_meta( $object_id, '_tutorpress_pmpro_levels', true );
+		$list = $operation ? self::checked_post_meta( $object_id, '_tutorpress_pmpro_levels', $operation ) : get_post_meta( $object_id, '_tutorpress_pmpro_levels', true );
 		if ( is_array( $list ) ) {
-			$ids = array_merge( $ids, array_map( 'absint', $list ) );
+			$ids = array_merge( $ids, array_map( $operation ? 'intval' : 'absint', $list ) );
 		}
 		$reverse_key = 'course-bundle' === $post_type ? 'tutorpress_bundle_id' : 'tutorpress_course_id';
+		if ( $operation && empty( $wpdb->pmpro_membership_levelmeta ) ) { $operation->fail(); }
 		if ( ! empty( $wpdb->pmpro_membership_levelmeta ) ) {
+			if ( $operation ) { $wpdb->last_error = ''; }
 			$reverse = $wpdb->get_col(
 				$wpdb->prepare(
 					"SELECT pmpro_membership_level_id FROM {$wpdb->pmpro_membership_levelmeta} WHERE meta_key = %s AND meta_value = %s",
@@ -69,23 +94,37 @@ class PMPro_Level_Resolver {
 					(string) $object_id
 				)
 			);
-			$ids = array_merge( $ids, array_map( 'absint', (array) $reverse ) );
+			if ( $operation && ( '' !== (string) $wpdb->last_error || ! is_array( $reverse ) ) ) { $operation->fail(); }
+			$ids = array_merge( $ids, array_map( $operation ? 'intval' : 'absint', (array) $reverse ) );
 		}
-		$group_id = absint( get_post_meta( $object_id, '_tutorpress_pmpro_group_id', true ) );
+		if ( $operation ) {
+			$ids = array_values( array_unique( array_filter( $ids, static function ( $id ) { return $id > 0; } ) ) );
+			$out['original_ids'] = $ids;
+			$group = self::checked_post_meta( $object_id, '_tutorpress_pmpro_group_id', $operation );
+			$group_id = is_numeric( $group ) ? (int) $group : 0;
+			if ( $group_id > 0 && empty( $wpdb->pmpro_membership_levels_groups ) ) { $operation->fail(); }
+		} else {
+			$group_id = absint( get_post_meta( $object_id, '_tutorpress_pmpro_group_id', true ) );
+		}
 		if ( $group_id > 0 && ! empty( $wpdb->pmpro_membership_levels_groups ) ) {
+			if ( $operation ) { $wpdb->last_error = ''; }
 			$grouped = $wpdb->get_col(
 				$wpdb->prepare(
 					"SELECT `level` FROM {$wpdb->pmpro_membership_levels_groups} WHERE `group` = %d",
 					$group_id
 				)
 			);
+			if ( $operation && ( '' !== (string) $wpdb->last_error || ! is_array( $grouped ) ) ) { $operation->fail(); }
 			$ids = array_merge( $ids, array_map( 'absint', (array) $grouped ) );
 		}
 		$ids = array_values( array_unique( array_filter( $ids ) ) );
 		sort( $ids, SORT_NUMERIC );
 
+		if ( $operation && empty( $wpdb->pmpro_membership_levels ) ) { $operation->fail(); }
+		if ( $operation ) { $out['rows'] = array(); $out['stale_ids'] = array(); $out['excluded_ids'] = array(); $missing = array(); }
 		if ( ! empty( $wpdb->pmpro_membership_levels ) ) {
 			foreach ( $ids as $level_id ) {
+				if ( $operation ) { $wpdb->last_error = ''; }
 				$row = $wpdb->get_row(
 					$wpdb->prepare(
 						"SELECT id, name, billing_amount, cycle_number FROM {$wpdb->pmpro_membership_levels} WHERE id = %d",
@@ -93,19 +132,26 @@ class PMPro_Level_Resolver {
 					),
 					ARRAY_A
 				);
+				if ( $operation && ( '' !== (string) $wpdb->last_error || ( null !== $row && ( ! is_array( $row ) || ! isset( $row['id'], $row['name'], $row['billing_amount'], $row['cycle_number'] ) || (int) $row['id'] !== $level_id ) ) ) ) { $operation->fail(); }
 				if ( ! is_array( $row ) || empty( $row['id'] ) ) {
+					if ( $operation ) { $missing[] = $level_id; }
 					continue;
 				}
-				$model = function_exists( 'get_pmpro_membership_level_meta' ) ? get_pmpro_membership_level_meta( (int) $row['id'], 'TUTORPRESS_PMPRO_membership_model', true ) : '';
+				if ( $operation ) { $row['marker'] = self::checked_post_meta( $level_id, 'tutorpress_signups_off_by', $operation, true ); }
+				$model = $operation ? self::checked_post_meta( $level_id, 'TUTORPRESS_PMPRO_membership_model', $operation, true ) : ( function_exists( 'get_pmpro_membership_level_meta' ) ? get_pmpro_membership_level_meta( (int) $row['id'], 'TUTORPRESS_PMPRO_membership_model', true ) : '' );
 				if ( is_string( $model ) ? '' !== $model : ! empty( $model ) ) {
+					if ( $operation ) { $out['excluded_ids'][] = $level_id; }
 					continue;
 				}
+				if ( $operation ) { $out['rows'][ $level_id ] = $row; }
 				$billing       = isset( $row['billing_amount'] ) ? (float) $row['billing_amount'] : null;
 				$cycle         = isset( $row['cycle_number'] ) ? (int) $row['cycle_number'] : null;
 				$key           = ( 0.0 === $billing && 0 === $cycle ) ? 'one_time' : 'recurring';
 				$out[ $key ][] = (int) $row['id'];
 				$owner_value   = '';
-				if ( ! empty( $wpdb->pmpro_membership_levelmeta ) ) {
+				if ( $operation ) {
+					$owner_value = self::checked_post_meta( $level_id, $reverse_key, $operation, true, true );
+				} elseif ( ! empty( $wpdb->pmpro_membership_levelmeta ) ) {
 					$owner_value = $wpdb->get_var(
 						$wpdb->prepare(
 							"SELECT meta_value FROM {$wpdb->pmpro_membership_levelmeta} WHERE pmpro_membership_level_id = %d AND meta_key = %s ORDER BY meta_id ASC LIMIT 1",
@@ -119,22 +165,37 @@ class PMPro_Level_Resolver {
 				}
 				$owner_failed = empty( $wpdb->pmpro_membership_levelmeta ) || ( null === $owner_value && '' !== $wpdb->last_error );
 				$is_owned     = is_string( $owner_value ) && (string) $object_id === $owner_value;
-				$other        = ( ! $owner_failed && ! $is_owned ) ? self::another_object_links( (int) $row['id'], $object_id ) : false;
+				$other        = ( ! $owner_failed && ! $is_owned ) ? self::another_object_links( (int) $row['id'], $object_id, $operation ) : false;
 				if ( true === $other ) {
 					$out['shared'][] = (int) $row['id'];
 				}
 				$name = isset( $row['name'] ) ? (string) $row['name'] : '';
-				if ( 'one_time' === $key && ! $is_owned && ! $owner_failed && false === $other && str_ends_with( $name, ' (One-time)' ) && self::legacy_level_meta( (int) $row['id'] ) ) {
+				if ( 'one_time' === $key && ! $is_owned && ! $owner_failed && false === $other && str_ends_with( $name, ' (One-time)' ) && self::legacy_level_meta( (int) $row['id'], $operation ) ) {
 					$out['adopted'][] = (int) $row['id'];
 					$out['owned'][]   = (int) $row['id'];
-					if ( $adopt && function_exists( 'update_pmpro_membership_level_meta' ) ) {
+					if ( $adopt && ! $operation && function_exists( 'update_pmpro_membership_level_meta' ) ) {
 						update_pmpro_membership_level_meta( (int) $row['id'], $reverse_key, (int) $object_id );
 					}
 				}
 			}
 		}
 
+		if ( $operation ) { $out['stale_ids'] = array_values( array_intersect( $out['original_ids'], $missing ) ); }
 		return $out;
+	}
+
+	/** Read the first stored metadata value, or fail the checked operation. */
+	private static function checked_post_meta( int $object_id, string $key, PMPro_Level_Resolution_Operation $operation, bool $level = false, bool $raw = false ) {
+		global $wpdb;
+		if ( $level ? empty( $wpdb->pmpro_membership_levelmeta ) || empty( $wpdb->pmpro_membership_levels ) : empty( $wpdb->postmeta ) ) { $operation->fail(); }
+		$wpdb->last_error = '';
+		$sql = $level
+			? "SELECT ( SELECT meta_value FROM {$wpdb->pmpro_membership_levelmeta} WHERE pmpro_membership_level_id = %d AND meta_key = %s ORDER BY meta_id ASC LIMIT 1 ) AS meta_value FROM {$wpdb->pmpro_membership_levels} WHERE id = %d"
+			: "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ORDER BY meta_id ASC LIMIT 1";
+		$row = $wpdb->get_row( $level ? $wpdb->prepare( $sql, $object_id, $key, $object_id ) : $wpdb->prepare( $sql, $object_id, $key ), ARRAY_A );
+		if ( '' !== (string) $wpdb->last_error || ( $level && null === $row ) || ( null !== $row && ( ! is_array( $row ) || ! array_key_exists( 'meta_value', $row ) ) ) ) { $operation->fail(); }
+		$value = null === $row || null === $row['meta_value'] ? '' : $row['meta_value'];
+		return $raw ? $value : maybe_unserialize( $value );
 	}
 
 	/**
@@ -148,13 +209,16 @@ class PMPro_Level_Resolver {
 	 * @param int $object_id Object already being resolved.
 	 * @return bool|null
 	 */
-	private static function another_object_links( int $level_id, int $object_id ): ?bool {
+	private static function another_object_links( int $level_id, int $object_id, ?PMPro_Level_Resolution_Operation $operation = null ): ?bool {
 		global $wpdb;
 		$ids = array();
 		$failed = false;
+		$found = false;
 		if ( empty( $wpdb->pmpro_memberships_pages ) ) {
+			if ( $operation ) { $operation->fail(); }
 			$failed = true;
 		} else {
+			if ( $operation ) { $wpdb->last_error = ''; }
 			$pages = $wpdb->get_col(
 				$wpdb->prepare(
 					"SELECT page_id FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d",
@@ -162,14 +226,17 @@ class PMPro_Level_Resolver {
 				)
 			);
 			if ( '' !== $wpdb->last_error || ! is_array( $pages ) ) {
+				if ( $operation ) { $operation->fail(); }
 				$failed = true;
 			} else {
 				$ids = array_merge( $ids, $pages );
 			}
 		}
 		if ( empty( $wpdb->pmpro_membership_levelmeta ) ) {
+			if ( $operation ) { $operation->fail(); }
 			$failed = true;
 		} else {
+			if ( $operation ) { $wpdb->last_error = ''; }
 			$reverse = $wpdb->get_col(
 				$wpdb->prepare(
 					"SELECT meta_value FROM {$wpdb->pmpro_membership_levelmeta} WHERE pmpro_membership_level_id = %d AND meta_key IN (%s, %s)",
@@ -179,14 +246,17 @@ class PMPro_Level_Resolver {
 				)
 			);
 			if ( '' !== $wpdb->last_error || ! is_array( $reverse ) ) {
+				if ( $operation ) { $operation->fail(); }
 				$failed = true;
 			} else {
 				$ids = array_merge( $ids, $reverse );
 			}
 		}
 		if ( empty( $wpdb->postmeta ) ) {
+			if ( $operation ) { $operation->fail(); }
 			$failed = true;
 		} else {
+			if ( $operation ) { $wpdb->last_error = ''; }
 			$listed = $wpdb->get_results(
 				$wpdb->prepare(
 					"SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s",
@@ -195,19 +265,23 @@ class PMPro_Level_Resolver {
 				ARRAY_A
 			);
 			if ( '' !== $wpdb->last_error || ! is_array( $listed ) ) {
+				if ( $operation ) { $operation->fail(); }
 				$failed = true;
 			} else {
 				foreach ( $listed as $list_row ) {
+					if ( $operation && ( ! is_array( $list_row ) || ! isset( $list_row['post_id'] ) || ! array_key_exists( 'meta_value', $list_row ) ) ) { $operation->fail(); }
 					$list = maybe_unserialize( $list_row['meta_value'] );
-					if ( is_array( $list ) && in_array( $level_id, array_map( 'absint', $list ), true ) ) {
+					if ( is_array( $list ) && in_array( $level_id, array_map( $operation ? 'intval' : 'absint', $list ), true ) ) {
 						$ids[] = $list_row['post_id'];
 					}
 				}
 			}
 		}
 		if ( empty( $wpdb->pmpro_membership_levels_groups ) ) {
+			if ( $operation ) { $operation->fail(); }
 			$failed = true;
 		} elseif ( ! empty( $wpdb->postmeta ) ) {
+			if ( $operation ) { $wpdb->last_error = ''; }
 			$groups = $wpdb->get_col(
 				$wpdb->prepare(
 					"SELECT `group` FROM {$wpdb->pmpro_membership_levels_groups} WHERE `level` = %d",
@@ -215,10 +289,12 @@ class PMPro_Level_Resolver {
 				)
 			);
 			if ( '' !== $wpdb->last_error || ! is_array( $groups ) ) {
+				if ( $operation ) { $operation->fail(); }
 				$failed = true;
 			} else {
 				$groups = array_values( array_filter( array_map( 'absint', $groups ) ) );
 				if ( $groups ) {
+					if ( $operation ) { $wpdb->last_error = ''; }
 					$grouped = $wpdb->get_results(
 						$wpdb->prepare(
 							"SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s",
@@ -227,10 +303,12 @@ class PMPro_Level_Resolver {
 						ARRAY_A
 					);
 					if ( '' !== $wpdb->last_error || ! is_array( $grouped ) ) {
+						if ( $operation ) { $operation->fail(); }
 						$failed = true;
 					} else {
 						foreach ( $grouped as $group_row ) {
-							if ( in_array( absint( $group_row['meta_value'] ), $groups, true ) ) {
+							if ( $operation && ( ! is_array( $group_row ) || ! isset( $group_row['post_id'] ) || ! array_key_exists( 'meta_value', $group_row ) ) ) { $operation->fail(); }
+							if ( $operation ? ( is_string( $group_row['meta_value'] ) && preg_match( '/^[+]?[0-9]+$/D', $group_row['meta_value'] ) && (int) $group_row['meta_value'] > 0 && in_array( (int) $group_row['meta_value'], $groups, true ) ) : in_array( absint( $group_row['meta_value'] ), $groups, true ) ) {
 								$ids[] = $group_row['post_id'];
 							}
 						}
@@ -242,16 +320,20 @@ class PMPro_Level_Resolver {
 			if ( $id <= 0 || $id === $object_id ) {
 				continue;
 			}
-			$post_type = get_post_type( $id );
+			if ( $operation ) { $wpdb->last_error = ''; }
+			$post_type = $operation ? $wpdb->get_var( $wpdb->prepare( "SELECT post_type FROM {$wpdb->posts} WHERE ID = %d", $id ) ) : get_post_type( $id );
+			if ( $operation && ( '' !== (string) $wpdb->last_error || ( null !== $post_type && ! is_string( $post_type ) ) ) ) { $operation->fail(); }
 			if ( false === $post_type && '' !== $wpdb->last_error ) {
+				if ( $operation ) { $operation->fail(); }
 				$failed = true;
 				continue;
 			}
 			if ( in_array( $post_type, array( 'courses', 'course-bundle' ), true ) ) {
-				return true;
+				if ( ! $operation ) { return true; }
+				$found = true;
 			}
 		}
-		return $failed ? null : false;
+		return $found ? true : ( $failed ? null : false );
 	}
 
 	/**
@@ -264,11 +346,13 @@ class PMPro_Level_Resolver {
 	 * @param int $level_id Level id.
 	 * @return bool
 	 */
-	private static function legacy_level_meta( int $level_id ): bool {
+	private static function legacy_level_meta( int $level_id, ?PMPro_Level_Resolution_Operation $operation = null ): bool {
 		global $wpdb;
 		if ( empty( $wpdb->pmpro_membership_levelmeta ) ) {
+			if ( $operation ) { $operation->fail(); }
 			return false;
 		}
+		if ( $operation ) { $wpdb->last_error = ''; }
 		$keys = $wpdb->get_col(
 			$wpdb->prepare(
 				"SELECT meta_key FROM {$wpdb->pmpro_membership_levelmeta} WHERE pmpro_membership_level_id = %d",
@@ -276,6 +360,7 @@ class PMPro_Level_Resolver {
 			)
 		);
 		if ( ! is_array( $keys ) || '' !== $wpdb->last_error ) {
+			if ( $operation ) { $operation->fail(); }
 			return false;
 		}
 		foreach ( $keys as $meta_key ) {

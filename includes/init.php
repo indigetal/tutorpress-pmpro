@@ -34,6 +34,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @var array
 	 */
 	private $reconcile_scheduled = array();
+	private $reconcile_written = array();
 	private $permanent_delete_freeze = array();
 
 	/**
@@ -641,7 +642,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	}
 
 	/**
-	 * REST entrypoint for course-level reconcile (with context extraction).
+	 * REST entrypoint for course-level reconcile.
 	 *
 	 * @param WP_Post         $post
 	 * @param WP_REST_Request $request
@@ -650,69 +651,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 */
 	public function reconcile_course_levels_rest( $post, $request, $creating ) {
 		$course_id = is_object( $post ) ? (int) $post->ID : (int) $post;
-		$error_prefix = '[TP-PMPRO] reconcile_course_levels_rest';
 
-		// Extract context from REST request (check both top-level and meta object)
-		$so_keys = array( 'selling_option', 'tutor_course_selling_option' );
-		$pt_keys = array( 'price_type', 'tutor_course_price_type', '_tutor_course_price_type' );
-		$price_keys = array( 'price', 'tutor_course_price' );
-		$so = null; $pt = null; $price = null;
-		
-		if ( method_exists( $request, 'get_param' ) ) {
-			// First, try to get from top-level params (for direct API calls)
-			foreach ( $so_keys as $k ) { if ( null === $so ) { $so = $request->get_param( $k ); } }
-			foreach ( $pt_keys as $k ) { if ( null === $pt ) { $pt = $request->get_param( $k ); } }
-			foreach ( $price_keys as $k ) { if ( null === $price ) { $price = $request->get_param( $k ); } }
-			
-			// If not found, try to get from meta object (for Gutenberg saves)
-			$meta = $request->get_param( 'meta' );
-			if ( is_array( $meta ) ) {
-				if ( null === $so ) {
-					foreach ( $so_keys as $k ) {
-						if ( isset( $meta[ $k ] ) ) {
-							$so = $meta[ $k ];
-							break;
-						}
-					}
-				}
-				if ( null === $pt ) {
-					foreach ( $pt_keys as $k ) {
-						if ( isset( $meta[ $k ] ) ) {
-							$pt = $meta[ $k ];
-							break;
-						}
-					}
-				}
-				if ( null === $price ) {
-					foreach ( $price_keys as $k ) {
-						if ( isset( $meta[ $k ] ) ) {
-							$price = $meta[ $k ];
-							break;
-						}
-					}
-				}
-			}
-		}
-		
-		// Fallback to post meta if not in request (use standard Tutor Core meta key)
-		if ( null === $so ) {
-			$so = get_post_meta( $course_id, 'tutor_course_selling_option', true );
-		}
-		if ( null === $pt ) {
-			$pt = get_post_meta( $course_id, '_tutor_course_price_type', true );
-		}
-		if ( null === $price ) {
-			$price = get_post_meta( $course_id, 'tutor_course_price', true );
-		}
-
-		// Schedule reconciliation on shutdown (prevent duplicates with tracking array)
-		if ( ! isset( $this->reconcile_scheduled[ $course_id ] ) ) {
-			$this->reconcile_scheduled[ $course_id ] = true;
-			
-			add_action( 'shutdown', function() use ( $course_id ) {
-				$this->reconcile_course_levels( $course_id, array( 'source' => 'shutdown' ) );
-			}, 999 );
-		}
+		$this->reconcile_written[ $course_id ] = true;
+		$this->reconcile_course_levels( $course_id, array( 'source' => 'rest_direct' ) );
 	}
 
 	/**
@@ -732,7 +673,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 			$this->reconcile_scheduled[ $post_id ] = true;
 			
 			add_action( 'shutdown', function() use ( $post_id ) {
-				$this->reconcile_course_levels( (int) $post_id, array( 'source' => 'shutdown' ) );
+				if ( ! isset( $this->reconcile_written[ $post_id ] ) ) {
+					$this->reconcile_course_levels( (int) $post_id, array( 'source' => 'shutdown' ) );
+				}
 			}, 999 );
 		}
 	}
@@ -757,7 +700,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 				$this->reconcile_scheduled[ $post->ID ] = true;
 				
 				add_action( 'shutdown', function() use ( $post ) {
-					$this->reconcile_course_levels( (int) $post->ID, array( 'source' => 'shutdown' ) );
+					if ( ! isset( $this->reconcile_written[ $post->ID ] ) ) {
+						$this->reconcile_course_levels( (int) $post->ID, array( 'source' => 'shutdown' ) );
+					}
 				}, 999 );
 			}
 		} elseif ( 'publish' === $old_status && 'publish' !== $new_status ) {
@@ -766,7 +711,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	}
 
 	/**
-	 * REST entrypoint for bundle-level reconcile (with context extraction).
+	 * REST entrypoint for bundle-level reconcile.
 	 *
 	 * @param WP_Post         $post
 	 * @param WP_REST_Request $request
@@ -775,69 +720,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 */
 	public function reconcile_bundle_levels_rest( $post, $request, $creating ) {
 		$bundle_id = is_object( $post ) ? (int) $post->ID : (int) $post;
-		$error_prefix = '[TP-PMPRO] reconcile_bundle_levels_rest';
 
-		// Extract context from REST request (check both top-level and meta object)
-		$so_keys = array( 'selling_option', 'tutor_course_selling_option' );
-		$pt_keys = array( 'price_type', 'tutor_course_price_type', '_tutor_course_price_type' );
-		$price_keys = array( 'price', 'tutor_course_price', 'sale_price', 'tutor_course_sale_price' );
-		$so = null; $pt = null; $price = null;
-		
-		if ( method_exists( $request, 'get_param' ) ) {
-			// First, try to get from top-level params (for direct API calls)
-			foreach ( $so_keys as $k ) { if ( null === $so ) { $so = $request->get_param( $k ); } }
-			foreach ( $pt_keys as $k ) { if ( null === $pt ) { $pt = $request->get_param( $k ); } }
-			foreach ( $price_keys as $k ) { if ( null === $price ) { $price = $request->get_param( $k ); } }
-			
-			// If not found, try to get from meta object (for Gutenberg saves)
-			$meta = $request->get_param( 'meta' );
-			if ( is_array( $meta ) ) {
-				if ( null === $so ) {
-					foreach ( $so_keys as $k ) {
-						if ( isset( $meta[ $k ] ) ) {
-							$so = $meta[ $k ];
-							break;
-						}
-					}
-				}
-				if ( null === $pt ) {
-					foreach ( $pt_keys as $k ) {
-						if ( isset( $meta[ $k ] ) ) {
-							$pt = $meta[ $k ];
-							break;
-						}
-					}
-				}
-				if ( null === $price ) {
-					foreach ( $price_keys as $k ) {
-						if ( isset( $meta[ $k ] ) ) {
-							$price = $meta[ $k ];
-							break;
-						}
-					}
-				}
-			}
-		}
-		
-		// Fallback to post meta if not in request (use standard Tutor Core meta keys)
-		if ( null === $so ) {
-			$so = get_post_meta( $bundle_id, 'tutor_course_selling_option', true );
-		}
-		if ( null === $pt ) {
-			$pt = get_post_meta( $bundle_id, '_tutor_course_price_type', true );
-		}
-		if ( null === $price ) {
-			$price = get_post_meta( $bundle_id, 'tutor_course_price', true );
-		}
 		$this->reconcile_scheduled[ $bundle_id ] = true;
+		$this->reconcile_written[ $bundle_id ] = true;
 		
-		// Call reconciliation DIRECTLY instead of scheduling on shutdown
-		// This ensures we use the fresh context from the REST request, not stale DB values
 		$ctx = array( 'source' => 'rest_direct' );
-		// Pass extracted values through context
-		if ( null !== $so ) { $ctx['selling_option'] = $so; }
-		if ( null !== $pt ) { $ctx['price_type'] = $pt; }
-		if ( null !== $price ) { $ctx['price'] = $price; }
 		
 		$this->reconcile_bundle_levels( $bundle_id, $ctx );
 	}
@@ -859,7 +746,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 		$this->reconcile_scheduled[ $post_id ] = true;
 		add_action( 'shutdown', function() use ( $post_id ) {
-			$this->reconcile_bundle_levels( (int) $post_id, array( 'source' => 'save_post' ) );
+			if ( ! isset( $this->reconcile_written[ $post_id ] ) ) {
+				$this->reconcile_bundle_levels( (int) $post_id, array( 'source' => 'save_post' ) );
+			}
 		}, 999 );
 	}
 
@@ -886,7 +775,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 			if ( ! isset( $this->reconcile_scheduled[ $post->ID ] ) ) {
 				$this->reconcile_scheduled[ $post->ID ] = true;
 				add_action( 'shutdown', function() use ( $post ) {
-					$this->reconcile_bundle_levels( (int) $post->ID, array( 'source' => 'status_transition' ) );
+					if ( ! isset( $this->reconcile_written[ $post->ID ] ) ) {
+						$this->reconcile_bundle_levels( (int) $post->ID, array( 'source' => 'status_transition' ) );
+					}
 				}, 999 );
 			}
 		} elseif ( 'publish' === $old_status && 'publish' !== $new_status ) {
@@ -1347,9 +1238,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$recurring_ids = array_values( array_diff( array_map( 'intval', (array) $disc['recurring_ids'] ), $marked ) );
 		$state = array( 'valid_ids' => array_values( array_merge( $one_time_ids, $recurring_ids ) ), 'one_time_ids' => $one_time_ids, 'recurring_ids' => $recurring_ids, 'stale_ids' => $disc['stale_ids'], 'marked_one_time_ids' => (array) $disc['marked_one_time_ids'], 'marked_recurring_ids' => (array) $disc['marked_recurring_ids'] );
 		
-		// Read bundle pricing context - prefer values from context (passed from REST), fallback to post meta
-		$selling_option = isset( $ctx['selling_option'] ) ? $ctx['selling_option'] : get_post_meta( $bundle_id, 'tutor_course_selling_option', true );
-		$price_type = isset( $ctx['price_type'] ) ? $ctx['price_type'] : get_post_meta( $bundle_id, '_tutor_course_price_type', true );
+		// Read bundle pricing context from post meta.
+		$selling_option = get_post_meta( $bundle_id, 'tutor_course_selling_option', true );
+		$price_type = get_post_meta( $bundle_id, '_tutor_course_price_type', true );
 		
 		// For bundles: regular_price is auto-calculated
 		$regular_price = $this->calculate_bundle_regular_price( $bundle_id );
