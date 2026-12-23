@@ -38,6 +38,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	private $permanent_delete_freeze = array();
 	/** Pending save per object: its operation (null once aborted) and bound REST request. */
 	private $pending_operations = array();
+	/** Discovery result when a read did not finish. */
+	private const INCOMPLETE_DISCOVERY = array( 'incomplete' => true, 'ids' => array(), 'stale_ids' => array(), 'rows' => array(), 'one_time_ids' => array(), 'recurring_ids' => array(), 'marked_one_time_ids' => array(), 'marked_recurring_ids' => array() );
 
 	/**
 	 * Constructor
@@ -2041,7 +2043,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @return array
 	 */
 	public function discover_pmpro_levels( $object_id, $mode, ?PMPro_Level_Resolution_Operation $operation = null ) {
-		$inc = array( 'incomplete' => true, 'ids' => array(), 'stale_ids' => array(), 'rows' => array(), 'one_time_ids' => array(), 'recurring_ids' => array(), 'marked_one_time_ids' => array(), 'marked_recurring_ids' => array() );
+		$inc = self::INCOMPLETE_DISCOVERY;
 		if ( ! in_array( $mode, array( 'permanent_course', 'permanent_bundle', 'reconcile_course', 'reconcile_bundle', 'auto_create' ), true ) ) { return $inc; }
 		global $wpdb;
 		if ( ! isset( $wpdb->pmpro_membership_levels ) || ( 'auto_create' !== $mode && ! isset( $wpdb->pmpro_memberships_pages ) ) ) { return $inc; }
@@ -2072,6 +2074,31 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$marked_rc = array();
 		foreach ( $rows as $rid => $row ) { if ( $mk && in_array( (string) $row['marker'], array( 'switch', 'retire' ), true ) ) { if ( in_array( $rid, $ot, true ) ) { $marked_ot[] = $rid; } else { $marked_rc[] = $rid; } } }
 		return array( 'incomplete' => false, 'ids' => array_values( $ids ), 'stale_ids' => $stale, 'rows' => $rows, 'one_time_ids' => $ot, 'recurring_ids' => $rc, 'marked_one_time_ids' => $marked_ot, 'marked_recurring_ids' => $marked_rc );
+	}
+
+	/**
+	 * Reconcile discovery from one checked adopting resolution, with kinds, rows and markers from the resolver.
+	 *
+	 * @param int    $object_id Course or bundle post ID.
+	 * @param string $mode      `reconcile_course` or `reconcile_bundle`.
+	 * @param PMPro_Level_Resolution_Operation $operation Checked operation; stays failed on an incomplete result.
+	 * @return array Discovery result, or the incomplete result.
+	 */
+	private function discover_reconcile_levels( $object_id, $mode, PMPro_Level_Resolution_Operation $operation ) {
+		try {
+			if ( get_post_type( (int) $object_id ) !== ( 'reconcile_bundle' === $mode ? 'course-bundle' : 'courses' ) ) { $operation->fail(); }
+			$res = PMPro_Level_Resolver::resolve( (int) $object_id, true, $operation );
+		} catch ( PMPro_Level_Resolution_Failure $e ) {
+			return self::INCOMPLETE_DISCOVERY;
+		}
+		$rows = array(); $marked = array( 'one_time' => array(), 'recurring' => array() );
+		foreach ( $res['rows'] as $lid => $row ) {
+			unset( $row['name'] ); $rows[ $lid ] = $row;
+			if ( in_array( $row['marker'], array( 'switch', 'retire' ), true ) ) { $marked[ in_array( $lid, $res['one_time'], true ) ? 'one_time' : 'recurring' ][] = $lid; }
+		}
+		$ids = array_values( array_diff( $res['original_ids'], $res['excluded_ids'] ) );
+		$ids = array_merge( $ids, array_values( array_diff( array_keys( $rows ), $ids ) ) );
+		return array( 'incomplete' => false, 'ids' => $ids, 'stale_ids' => $res['stale_ids'], 'rows' => $rows, 'one_time_ids' => $res['one_time'], 'recurring_ids' => $res['recurring'], 'marked_one_time_ids' => $marked['one_time'], 'marked_recurring_ids' => $marked['recurring'] );
 	}
 
 	/**
