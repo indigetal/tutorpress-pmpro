@@ -662,13 +662,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 	}
 
-	/** Queue the single shutdown reconcile of this object with the chosen writer and source. */
-	private function queue_shutdown_reconcile( int $object_id, string $writer, string $source ): void {
-		add_action( 'shutdown', function () use ( $object_id, $writer, $source ) {
+	/** Queue the single shutdown reconcile of this object with the chosen writer. */
+	private function queue_shutdown_reconcile( int $object_id, string $writer ): void {
+		add_action( 'shutdown', function () use ( $object_id, $writer ) {
 			// Take first so a written object discards its pending save; null is an aborted save.
 			$operation = $this->take_pending_operation( $object_id );
 			if ( $operation && ! isset( $this->reconcile_written[ $object_id ] ) ) {
-				$this->{$writer}( $object_id, array( 'source' => $source ), $operation );
+				$this->{$writer}( $object_id, array(), $operation );
 			}
 		}, 999 );
 	}
@@ -732,7 +732,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		$this->reconcile_written[ $course_id ] = true;
 		$operation = $this->take_pending_operation( $course_id, $request );
-		if ( $operation ) { $this->reconcile_course_levels( $course_id, array( 'source' => 'rest_direct' ), $operation ); }
+		if ( $operation ) { $this->reconcile_course_levels( $course_id, array(), $operation ); }
 	}
 
 	/**
@@ -751,7 +751,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		if ( ! isset( $this->reconcile_scheduled[ $post_id ] ) ) {
 			$this->reconcile_scheduled[ $post_id ] = true;
 
-			$this->queue_shutdown_reconcile( (int) $post_id, 'reconcile_course_levels', 'shutdown' );
+			$this->queue_shutdown_reconcile( (int) $post_id, 'reconcile_course_levels' );
 		}
 	}
 
@@ -775,7 +775,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			if ( ! isset( $this->reconcile_scheduled[ $post->ID ] ) ) {
 				$this->reconcile_scheduled[ $post->ID ] = true;
 
-				$this->queue_shutdown_reconcile( (int) $post->ID, 'reconcile_course_levels', 'shutdown' );
+				$this->queue_shutdown_reconcile( (int) $post->ID, 'reconcile_course_levels' );
 			}
 		} elseif ( 'publish' === $old_status && 'publish' !== $new_status ) {
 			$this->run_early_save_work( (int) $post->ID, $operation, function () use ( $post, $operation ) { PMPro_Level_Sale_Rule::on_unpublish( (int) $post->ID, $operation ); } );
@@ -796,10 +796,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$this->reconcile_scheduled[ $bundle_id ] = true;
 		$this->reconcile_written[ $bundle_id ] = true;
 
-		$ctx = array( 'source' => 'rest_direct' );
-
 		$operation = $this->take_pending_operation( $bundle_id, $request );
-		if ( $operation ) { $this->reconcile_bundle_levels( $bundle_id, $ctx, $operation ); }
+		if ( $operation ) { $this->reconcile_bundle_levels( $bundle_id, array(), $operation ); }
 	}
 
 	/**
@@ -818,7 +816,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			return;
 		}
 		$this->reconcile_scheduled[ $post_id ] = true;
-		$this->queue_shutdown_reconcile( (int) $post_id, 'reconcile_bundle_levels', 'save_post' );
+		$this->queue_shutdown_reconcile( (int) $post_id, 'reconcile_bundle_levels' );
 	}
 
 	/**
@@ -844,7 +842,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			// Schedule reconciliation on shutdown (prevent duplicates with tracking array)
 			if ( ! isset( $this->reconcile_scheduled[ $post->ID ] ) ) {
 				$this->reconcile_scheduled[ $post->ID ] = true;
-				$this->queue_shutdown_reconcile( (int) $post->ID, 'reconcile_bundle_levels', 'status_transition' );
+				$this->queue_shutdown_reconcile( (int) $post->ID, 'reconcile_bundle_levels' );
 			}
 		} elseif ( 'publish' === $old_status && 'publish' !== $new_status ) {
 			$this->run_early_save_work( (int) $post->ID, $operation, function () use ( $post, $operation ) { PMPro_Level_Sale_Rule::on_unpublish( (int) $post->ID, $operation ); } );
@@ -1230,7 +1228,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 */
 	public function reconcile_course_levels( $course_id, $ctx = array(), ?PMPro_Level_Resolution_Operation $operation = null ) {
 		$course_id = (int) $course_id;
-		$src = is_array( $ctx ) && isset( $ctx['source'] ) ? $ctx['source'] : 'scheduled';
 
 		// Skip if another reconcile of this course holds the lock (expires after five seconds).
 		$lock_key = 'tp_pmpro_lock_' . $course_id;
@@ -1241,7 +1238,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		try {
 		// Load this object's levels and omit those marked switch or retire.
-		$operation ??= new PMPro_Level_Resolution_Operation( $course_id ); if ( $operation->incomplete || $operation->object_id !== $course_id ) { $operation->fail(); }
+		$operation ??= new PMPro_Level_Resolution_Operation( $course_id );
 		$disc = $this->discover_pmpro_levels( $course_id, 'reconcile_course', $operation );
 		if ( ! empty( $disc['incomplete'] ) ) { $operation->fail(); }
 		$marked = array_map( 'intval', array_merge( (array) $disc['marked_one_time_ids'], (array) $disc['marked_recurring_ids'] ) );
@@ -1293,7 +1290,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 */
 	public function reconcile_bundle_levels( $bundle_id, $ctx = array(), ?PMPro_Level_Resolution_Operation $operation = null ) {
 		$bundle_id = (int) $bundle_id;
-		$src = is_array( $ctx ) && isset( $ctx['source'] ) ? $ctx['source'] : 'scheduled';
 
 		// Skip if this bundle was reconciled in the last five seconds or a reconcile is running.
 		$lock_key = 'tp_pmpro_lock_bundle_' . $bundle_id;
@@ -1305,7 +1301,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$did_work = false;
 		try {
 		// Load this object's levels and omit those marked switch or retire.
-		$operation ??= new PMPro_Level_Resolution_Operation( $bundle_id ); if ( $operation->incomplete || $operation->object_id !== $bundle_id ) { $operation->fail(); }
+		$operation ??= new PMPro_Level_Resolution_Operation( $bundle_id );
 		$disc = $this->discover_pmpro_levels( $bundle_id, 'reconcile_bundle', $operation );
 		if ( ! empty( $disc['incomplete'] ) ) { $operation->fail(); }
 		$marked = array_map( 'intval', array_merge( (array) $disc['marked_one_time_ids'], (array) $disc['marked_recurring_ids'] ) );
@@ -2031,31 +2027,32 @@ if ( ! defined( 'ABSPATH' ) ) {
 	}
 
 	/**
-	 * Required-mode read-only PMPro level discovery.
+	 * Required-mode PMPro level discovery.
 	 *
-	 * In `auto_create`, `reconcile_course`, and `reconcile_bundle` (not the permanent modes), a level
-	 * whose `tutorpress_signups_off_by` (lowest meta_id) is `switch` or `retire`
+	 * The two reconcile modes make one checked resolution that adopts legacy levels; the other modes are read-only.
+	 * In `auto_create`, a level whose `tutorpress_signups_off_by` (lowest meta_id) is `switch` or `retire`
 	 * is marked, by its stored kind; a failed read returns the incomplete result.
 	 *
 	 * @param int    $object_id Object post ID.
 	 * @param string $mode      Required discovery mode.
-	 * @param PMPro_Level_Resolution_Operation|null $operation Optional checked operation of a reconcile writer.
+	 * @param PMPro_Level_Resolution_Operation|null $operation Reconcile modes' checked operation; a standalone call starts its own.
 	 * @return array
 	 */
 	public function discover_pmpro_levels( $object_id, $mode, ?PMPro_Level_Resolution_Operation $operation = null ) {
+		if ( 'reconcile_course' === $mode || 'reconcile_bundle' === $mode ) { return $this->discover_reconcile_levels( (int) $object_id, $mode, $operation ?? new PMPro_Level_Resolution_Operation( (int) $object_id ) ); }
 		$inc = self::INCOMPLETE_DISCOVERY;
-		if ( ! in_array( $mode, array( 'permanent_course', 'permanent_bundle', 'reconcile_course', 'reconcile_bundle', 'auto_create' ), true ) ) { return $inc; }
+		if ( ! in_array( $mode, array( 'permanent_course', 'permanent_bundle', 'auto_create' ), true ) ) { return $inc; }
 		global $wpdb;
 		if ( ! isset( $wpdb->pmpro_membership_levels ) || ( 'auto_create' !== $mode && ! isset( $wpdb->pmpro_memberships_pages ) ) ) { return $inc; }
-		$mk = in_array( $mode, array( 'auto_create', 'reconcile_course', 'reconcile_bundle' ), true );
+		$mk = 'auto_create' === $mode;
 		if ( ( $mk || 'permanent_bundle' === $mode ) && ! isset( $wpdb->pmpro_membership_levelmeta ) ) { return $inc; }
 		$pages = array();
 		if ( 'auto_create' !== $mode ) { $wpdb->last_error = ''; $pages = $wpdb->get_col( $wpdb->prepare( "SELECT membership_id FROM {$wpdb->pmpro_memberships_pages} WHERE page_id = %d", (int) $object_id ) ); if ( '' !== (string) $wpdb->last_error ) { return $inc; } }
 		$meta = get_post_meta( (int) $object_id, '_tutorpress_pmpro_levels', true );
 		$rev = array();
-		if ( in_array( $mode, array( 'permanent_bundle', 'reconcile_course', 'reconcile_bundle' ), true ) ) {
+		if ( 'permanent_bundle' === $mode ) {
 			$wpdb->last_error = '';
-			$rev = $wpdb->get_col( $wpdb->prepare( "SELECT pmpro_membership_level_id FROM {$wpdb->pmpro_membership_levelmeta} WHERE meta_key = %s AND meta_value = %s", 'reconcile_course' === $mode ? 'tutorpress_course_id' : 'tutorpress_bundle_id', (string) (int) $object_id ) );
+			$rev = $wpdb->get_col( $wpdb->prepare( "SELECT pmpro_membership_level_id FROM {$wpdb->pmpro_membership_levelmeta} WHERE meta_key = %s AND meta_value = %s", 'tutorpress_bundle_id', (string) (int) $object_id ) );
 			if ( '' !== (string) $wpdb->last_error ) { return $inc; }
 		}
 		$ids = array();

@@ -177,7 +177,7 @@ class PMPro_Level_Resolver {
 					}
 					$out['adopted'][] = (int) $row['id'];
 					$out['owned'][]   = (int) $row['id'];
-					if ( $adopt && ! $operation && function_exists( 'update_pmpro_membership_level_meta' ) ) {
+					if ( $adopt && function_exists( 'update_pmpro_membership_level_meta' ) ) {
 						update_pmpro_membership_level_meta( (int) $row['id'], $reverse_key, (int) $object_id );
 					}
 				}
@@ -344,7 +344,6 @@ class PMPro_Level_Resolver {
 			$post_type = $operation ? $wpdb->get_var( $wpdb->prepare( "SELECT post_type FROM {$wpdb->posts} WHERE ID = %d", $id ) ) : get_post_type( $id );
 			if ( $operation && ( '' !== (string) $wpdb->last_error || ( null !== $post_type && ! is_string( $post_type ) ) ) ) { $operation->fail(); }
 			if ( false === $post_type && '' !== $wpdb->last_error ) {
-				if ( $operation ) { $operation->fail(); }
 				$failed = true;
 				continue;
 			}

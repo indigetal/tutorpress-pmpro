@@ -76,6 +76,23 @@ try {
 		'p10-noinc'
 	);
 	$wpdb->pmpro_memberships_pages = $GLOBALS['tutorpress_pmpro_lds_reg']['wpdb']['pmpro_memberships_pages'];
+	$bsv = null;
+	foreach ( (array) ( $GLOBALS['wp_filter']['save_post_course-bundle']->callbacks[999] ?? array() ) as $cb ) {
+		if ( is_array( $cb['function'] )
+			&& $cb['function'][0] instanceof \TUTORPRESS_PMPRO\Init
+			&& 'schedule_reconcile_bundle_levels' === $cb['function'][1] ) { $bsv = $cb; }
+	}
+	if ( ! $bsv ) { throw new RuntimeException( 'rb-rev setup: no bundle scheduler' ); }
+	remove_action( 'save_post_course-bundle', $bsv['function'], 999 );
+	try {
+		$bp = (int) wp_insert_post( array( 'import_id' => $b, 'post_type' => 'course-bundle', 'post_status' => 'draft',
+			'post_title' => 'tp12a1-' . $b ) );
+		if ( $bp ) { $GLOBALS['tutorpress_pmpro_lds_reg']['posts'][] = $bp; }
+		if ( $b !== $bp || 'course-bundle' !== get_post_type( $b ) ) { throw new RuntimeException( 'rb-rev setup' ); }
+	} finally {
+		add_action( 'save_post_course-bundle', $bsv['function'], 999, $bsv['accepted_args'] );
+	}
+	if ( '1' === (string) $wpdb->get_var( 'SELECT @@session.in_transaction' ) ) { $wpdb->query( 'COMMIT' ); }
 	$r = $d( $b, 'reconcile_bundle' ); tutorpress_pmpro_lds_assert( empty( $r['incomplete'] ) && array( $g ) === $r['ids'] && array( $g ) === $r['one_time_ids'], 'rb-rev' );
 	tutorpress_pmpro_lds_pass( '12A1' );
 	update_post_meta( $h, '_tutor_course_price_type', 'paid' ); update_post_meta( $h, 'tutor_course_selling_option', 'one_time' ); update_post_meta( $lid + 8, '_tutor_course_price_type', 'paid' );
