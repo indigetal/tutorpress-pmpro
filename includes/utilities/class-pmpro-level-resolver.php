@@ -43,6 +43,7 @@ class PMPro_Level_Resolver {
 	 * @param bool $adopt     Write this type's reverse key on each adopted level.
 	 * @param PMPro_Level_Resolution_Operation|null $operation Optional checked operation.
 	 * @return array Level lists; checked adopted is current owned intersected with verified operation history.
+	 *               Checked calls also return `listed_ids`, the positive ids in the object's own level list.
 	 */
 	public static function resolve( int $object_id, bool $adopt = false, ?PMPro_Level_Resolution_Operation $operation = null ): array {
 		$out = array(
@@ -80,9 +81,8 @@ class PMPro_Level_Resolver {
 			$ids = array_merge( $ids, array_map( $operation ? 'intval' : 'absint', (array) $pages ) );
 		}
 		$list = $operation ? self::checked_post_meta( $object_id, '_tutorpress_pmpro_levels', $operation ) : get_post_meta( $object_id, '_tutorpress_pmpro_levels', true );
-		if ( is_array( $list ) ) {
-			$ids = array_merge( $ids, array_map( $operation ? 'intval' : 'absint', $list ) );
-		}
+		$listed = is_array( $list ) ? array_map( $operation ? 'intval' : 'absint', $list ) : array();
+		$ids = array_merge( $ids, $listed );
 		$reverse_key = 'course-bundle' === $post_type ? 'tutorpress_bundle_id' : 'tutorpress_course_id';
 		if ( $operation && empty( $wpdb->pmpro_membership_levelmeta ) ) { $operation->fail(); }
 		if ( ! empty( $wpdb->pmpro_membership_levelmeta ) ) {
@@ -98,8 +98,10 @@ class PMPro_Level_Resolver {
 			$ids = array_merge( $ids, array_map( $operation ? 'intval' : 'absint', (array) $reverse ) );
 		}
 		if ( $operation ) {
-			$ids = array_values( array_unique( array_filter( $ids, static function ( $id ) { return $id > 0; } ) ) );
+			$positive = static function ( $id ) { return $id > 0; };
+			$ids = array_values( array_unique( array_filter( $ids, $positive ) ) );
 			$out['original_ids'] = $ids;
+			$out['listed_ids'] = array_values( array_unique( array_filter( $listed, $positive ) ) );
 			$group = self::checked_post_meta( $object_id, '_tutorpress_pmpro_group_id', $operation );
 			$group_id = is_numeric( $group ) ? (int) $group : 0;
 			if ( $group_id > 0 && empty( $wpdb->pmpro_membership_levels_groups ) ) { $operation->fail(); }

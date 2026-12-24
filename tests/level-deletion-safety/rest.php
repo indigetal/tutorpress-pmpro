@@ -60,7 +60,42 @@ try {
 	$lk->get_var( $lk->prepare( 'SELECT RELEASE_LOCK( %s )', $ln ) );
 	$lk->close();
 	$wpdb->insert( $wpdb->pmpro_memberships_pages, array( 'membership_id' => $e, 'page_id' => $b ) ); $shared = $err( $ctl->delete_subscription_plan( $req( $e, $a ) ) ); tutorpress_pmpro_lds_assert( in_array( $shared, array( array( 200, 'ok' ), array( 200, 'warn' ) ), true ) && $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $e ) ), 'shared' ); $clr(); $wpdb->delete( $wpdb->pmpro_memberships_pages, array( 'membership_id' => $e ) ); $wpdb->insert( $wpdb->pmpro_memberships_pages, array( 'membership_id' => $e, 'page_id' => $a ) ); $wpdb->query( $wpdb->prepare( "DELETE FROM {$lm} WHERE pmpro_membership_level_id = %d AND meta_key = %s", $e, 'tutorpress_course_id' ) ); $wpdb->insert( $lm, array( 'pmpro_membership_level_id' => $e, 'meta_key' => 'tutorpress_course_id', 'meta_value' => (string) $a ) ); update_post_meta( $a, '_tutorpress_pmpro_levels', array( $e ) ); $rf = function( $id ) use ( $wpdb ) { $wpdb->delete( $wpdb->pmpro_membership_levels, array( 'id' => $id ), array( '%d' ) ); }; add_action( 'pmpro_delete_membership_level', $rf, 1 ); tutorpress_pmpro_lds_assert( array( 409, 'conflict' ) === $err( $ctl->delete_subscription_plan( $req( $e, $a ) ) ), 'race' ); remove_action( 'pmpro_delete_membership_level', $rf, 1 ); $mk( $g, $a, $a ); tutorpress_pmpro_lds_assert( array( 200, 'ok' ) === $err( $ctl->delete_subscription_plan( $req( $g, $a ) ) ) && ! $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $g ) ), 'ok' );
-	$uid = wp_insert_user( array( 'user_login' => 'tp10a-' . $lid, 'user_pass' => 'x', 'role' => 'subscriber' ) ); wp_set_current_user( $uid ); $n = 0; $qf = function( $sql ) use ( &$n ) { if ( false !== stripos( $sql, 'GET_LOCK' ) ) { $n++; } return $sql; }; add_filter( 'query', $qf ); $forb0 = $snap(); $d = rest_do_request( $req( $a, $a ) )->get_data(); tutorpress_pmpro_lds_assert( is_array( $d ) && 'rest_forbidden' === ( $d['code'] ?? '' ) && 403 === (int) ( $d['data']['status'] ?? 0 ) && false !== strpos( (string) ( $d['message'] ?? '' ), 'authorzied' ) && 0 === $n && $forb0 === $snap(), 'tutor-id' ); remove_filter( 'query', $qf ); wp_set_current_user( 1 ); $md = rest_do_request( $req( $lid, 0 ) )->get_data(); tutorpress_pmpro_lds_assert( 'missing_object_id' === ( $md['code'] ?? '' ) && 400 === (int) ( $md['data']['status'] ?? 0 ), 'perm-miss' ); $ed = wp_insert_user( array( 'user_login' => 'tp10a-e-' . $lid, 'user_pass' => 'x', 'role' => 'author' ) ); ( new WP_User( $ed ) )->add_cap( 'pmpro_membershiplevels' ); wp_set_current_user( $ed ); $fd = rest_do_request( $req( $lid, $a ) )->get_data(); tutorpress_pmpro_lds_assert( current_user_can( 'edit_posts' ) && current_user_can( 'pmpro_membershiplevels' ) && ! current_user_can( 'edit_post', $a ) && 'rest_forbidden' === ( $fd['code'] ?? '' ) && 403 === (int) ( $fd['data']['status'] ?? 0 ), 'perm-edit-posts' ); $inst = wp_insert_user( array( 'user_login' => 'tp10a-i-' . $lid, 'user_pass' => 'x', 'role' => 'author' ) ); ( new WP_User( $inst ) )->remove_cap( 'pmpro_membershiplevels' ); wp_update_post( array( 'ID' => $a, 'post_author' => $inst ) ); wp_set_current_user( $inst ); 		$ad = rest_do_request( $req( $lid, $a ) )->get_data();
+	$uid = wp_insert_user( array( 'user_login' => 'tp10a-' . $lid, 'user_pass' => 'x', 'role' => 'subscriber' ) );
+	wp_set_current_user( $uid ); $n = 0;
+	$qf = function( $sql ) use ( &$n ) { if ( false !== stripos( $sql, 'GET_LOCK' ) ) { $n++; } return $sql; };
+	add_filter( 'query', $qf ); $forb0 = $snap();
+	$d = rest_do_request( $req( $a, $a ) )->get_data();
+	tutorpress_pmpro_lds_assert(
+		is_array( $d )
+		&& 'rest_forbidden' === ( $d['code'] ?? '' )
+		&& 403 === (int) ( $d['data']['status'] ?? 0 )
+		&& false !== strpos( (string) ( $d['message'] ?? '' ), 'authorzied' )
+		&& 0 === $n
+		&& $forb0 === $snap(),
+		'tutor-id'
+	);
+	remove_filter( 'query', $qf ); wp_set_current_user( 1 );
+	$md = rest_do_request( $req( $lid, 0 ) )->get_data();
+	tutorpress_pmpro_lds_assert(
+		'missing_object_id' === ( $md['code'] ?? '' )
+		&& 400 === (int) ( $md['data']['status'] ?? 0 ),
+		'perm-miss'
+	);
+	$ed = wp_insert_user( array( 'user_login' => 'tp10a-e-' . $lid, 'user_pass' => 'x', 'role' => 'author' ) );
+	( new WP_User( $ed ) )->add_cap( 'pmpro_membershiplevels' ); wp_set_current_user( $ed );
+	$fd = rest_do_request( $req( $lid, $a ) )->get_data();
+	tutorpress_pmpro_lds_assert(
+		current_user_can( 'edit_posts' )
+		&& current_user_can( 'pmpro_membershiplevels' )
+		&& ! current_user_can( 'edit_post', $a )
+		&& 'rest_forbidden' === ( $fd['code'] ?? '' )
+		&& 403 === (int) ( $fd['data']['status'] ?? 0 ),
+		'perm-edit-posts'
+	);
+	$inst = wp_insert_user( array( 'user_login' => 'tp10a-i-' . $lid, 'user_pass' => 'x', 'role' => 'author' ) );
+	( new WP_User( $inst ) )->remove_cap( 'pmpro_membershiplevels' );
+	wp_set_current_user( 0 ); wp_update_post( array( 'ID' => $a, 'post_author' => $inst ) );
+	wp_set_current_user( $inst ); $ad = rest_do_request( $req( $lid, $a ) )->get_data();
 	$pi = current_user_can( 'edit_post', $a ) && ! current_user_can( 'pmpro_membershiplevels' );
 	$pi = $pi && 'ownership_conflict' === ( $ad['code'] ?? '' ) && 409 === (int) ( $ad['data']['status'] ?? 0 );
 	tutorpress_pmpro_lds_assert( $pi, 'perm-instr' ); wp_set_current_user( 1 ); tutorpress_pmpro_lds_pass( 'rest-delete' );

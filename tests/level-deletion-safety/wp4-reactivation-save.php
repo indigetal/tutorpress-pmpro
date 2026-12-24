@@ -1,5 +1,5 @@
 <?php
-/** WP4 reactivation through a course save: auto-create and reconcile turn retired levels on again. */
+/** WP4 reactivation through a course save: reconcile turns retired levels on again. */
 require_once __DIR__ . '/wp4-helpers.php';
 $failed = false; $base = tpwp4_base(); $course = $base + 1;
 try {
@@ -22,11 +22,13 @@ try {
 	$prop = new ReflectionProperty( $init, 'reconcile_scheduled' ); $prop->setAccessible( true );
 	$prop->setValue( $init, array( $course => true ) );
 	add_action( 'transition_post_status', array( $init, 'maybe_reconcile_on_status' ), 20, 3 );
+	add_action( 'rest_after_insert_courses', array( $init, 'reconcile_course_levels_rest' ), 20, 3 );
 	wp_set_current_user( 1 ); $req = new WP_REST_Request( 'PUT', '/wp/v2/courses/' . $course );
 	$meta = array( 'tutor_course_selling_option' => 'one_time' );
 	$req->set_body_params( array( 'status' => 'publish', 'meta' => $meta ) );
 	tutorpress_pmpro_lds_assert( 200 === rest_do_request( $req )->get_status(), 'save' );
 	remove_action( 'transition_post_status', array( $init, 'maybe_reconcile_on_status' ), 20 );
+	remove_action( 'rest_after_insert_courses', array( $init, 'reconcile_course_levels_rest' ), 20 );
 	$st = $wpdb->get_var( $wpdb->prepare( "SELECT status FROM {$wpdb->pmpro_subscriptions} WHERE id = %d", $sid ) );
 	$list = array_map( 'intval', (array) get_post_meta( $course, '_tutorpress_pmpro_levels', true ) );
 	$ok = '1:' === $read( $ot ) && '0:switch' === $read( $rp );

@@ -39,7 +39,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	/** Pending save per object: its operation (null once aborted) and bound REST request. */
 	private $pending_operations = array();
 	/** Discovery result when a read did not finish. */
-	private const INCOMPLETE_DISCOVERY = array( 'incomplete' => true, 'ids' => array(), 'stale_ids' => array(), 'rows' => array(), 'one_time_ids' => array(), 'recurring_ids' => array(), 'marked_one_time_ids' => array(), 'marked_recurring_ids' => array() );
+	private const INCOMPLETE_DISCOVERY = array( 'incomplete' => true, 'ids' => array(), 'stale_ids' => array(), 'rows' => array(), 'one_time_ids' => array(), 'recurring_ids' => array(), 'marked_one_time_ids' => array(), 'marked_recurring_ids' => array(), 'owned_ids' => array(), 'listed_ids' => array() );
 
 	/**
 	 * Constructor
@@ -113,10 +113,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$this->basename = plugin_basename( TUTORPRESS_PMPRO_FILE );
 
 		$this->load_TUTORPRESS_PMPRO();
-
-		// Auto-create one-time PMPro levels when selling_option is set to one_time
-		add_action( 'rest_after_insert_courses', array( $this, 'auto_create_one_time_level_for_course' ), 10, 3 );
-		add_action( 'rest_after_insert_course-bundle', array( $this, 'auto_create_one_time_level_for_bundle' ), 10, 3 );
 
 		// Reconcile hooks (scaffolding): REST, classic save, status transition, and deletion
 		add_action( 'rest_after_insert_courses', array( $this, 'reconcile_course_levels_rest' ), 20, 3 );
@@ -636,15 +632,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 		return $entry && ( null === $request || null === $entry['request'] || $request === $entry['request'] ) ? $entry : null;
 	}
 
-	/** Bind this object's pending save to the REST request, or start one; null when that save aborted. */
-	private function bind_pending_operation( int $object_id, \WP_REST_Request $request ): ?PMPro_Level_Resolution_Operation {
-		if ( null === $this->matching_pending_operation( $object_id, $request ) ) {
-			return $this->start_pending_operation( $object_id, $request );
-		}
-		$this->pending_operations[ $object_id ]['request'] = $request;
-		return $this->pending_operations[ $object_id ]['operation'];
-	}
-
 	/** Take the pending save once, fresh if none matches, null if aborted. Only queued shutdown closures pass null. */
 	private function take_pending_operation( int $object_id, ?\WP_REST_Request $request = null ): ?PMPro_Level_Resolution_Operation {
 		$entry = $this->matching_pending_operation( $object_id, $request );
@@ -683,40 +670,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 			$this->abort_pending_operation( $object_id, $operation );
 			throw $t;
 		}
-	}
-
-	/** Bind this object's save to the REST request at priority 10 and run auto-create with it; an aborted save does not run. */
-	private function dispatch_auto_create( int $object_id, string $object_type, \WP_REST_Request $request ): void {
-		$operation = $this->bind_pending_operation( $object_id, $request );
-		if ( $operation ) {
-			$this->run_early_save_work( $object_id, $operation, function () use ( $object_id, $object_type, $operation ) {
-				$this->auto_create_one_time_level( $object_id, $object_type, $operation );
-			} );
-		}
-	}
-
-	/**
-	 * Auto-create a one-time PMPro level for courses when selling_option is one_time.
-	 *
-	 * @param WP_Post         $post     Inserted or updated post object.
-	 * @param WP_REST_Request $request  Request object.
-	 * @param bool            $creating True when creating a post, false when updating.
-	 * @return void
-	 */
-	public function auto_create_one_time_level_for_course( $post, \WP_REST_Request $request, $creating ) {
-		$this->dispatch_auto_create( (int) $post->ID, 'course', $request );
-	}
-
-	/**
-	 * Auto-create a one-time PMPro level for bundles when selling_option is one_time.
-	 *
-	 * @param WP_Post         $post     Inserted or updated post object.
-	 * @param WP_REST_Request $request  Request object.
-	 * @param bool            $creating True when creating a post, false when updating.
-	 * @return void
-	 */
-	public function auto_create_one_time_level_for_bundle( $post, \WP_REST_Request $request, $creating ) {
-		$this->dispatch_auto_create( (int) $post->ID, 'bundle', $request );
 	}
 
 	/**
@@ -1244,8 +1197,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$marked = array_map( 'intval', array_merge( (array) $disc['marked_one_time_ids'], (array) $disc['marked_recurring_ids'] ) );
 		$one_time_ids = array_values( array_diff( array_map( 'intval', (array) $disc['one_time_ids'] ), $marked ) );
 		$recurring_ids = array_values( array_diff( array_map( 'intval', (array) $disc['recurring_ids'] ), $marked ) );
-		$state = array( 'valid_ids' => array_values( array_merge( $one_time_ids, $recurring_ids ) ), 'one_time_ids' => $one_time_ids, 'recurring_ids' => $recurring_ids, 'stale_ids' => $disc['stale_ids'], 'marked_one_time_ids' => (array) $disc['marked_one_time_ids'], 'marked_recurring_ids' => (array) $disc['marked_recurring_ids'], 'operation' => $operation );
-		
+		$state = array( 'valid_ids' => array_values( array_merge( $one_time_ids, $recurring_ids ) ), 'one_time_ids' => $one_time_ids, 'recurring_ids' => $recurring_ids, 'stale_ids' => $disc['stale_ids'], 'marked_one_time_ids' => (array) $disc['marked_one_time_ids'], 'marked_recurring_ids' => (array) $disc['marked_recurring_ids'], 'owned_ids' => $disc['owned_ids'], 'listed_ids' => $disc['listed_ids'], 'operation' => $operation );
+
 		// Read course pricing context from post meta (use standard Tutor Core meta keys)
 		$selling_option = get_post_meta( $course_id, 'tutor_course_selling_option', true );
 		$price_type = get_post_meta( $course_id, '_tutor_course_price_type', true );
@@ -1291,14 +1244,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 	public function reconcile_bundle_levels( $bundle_id, $ctx = array(), ?PMPro_Level_Resolution_Operation $operation = null ) {
 		$bundle_id = (int) $bundle_id;
 
-		// Skip if this bundle was reconciled in the last five seconds or a reconcile is running.
+		// Skip if another reconcile of this bundle holds the lock (expires after five seconds).
 		$lock_key = 'tp_pmpro_lock_bundle_' . $bundle_id;
 		if ( get_transient( $lock_key ) ) {
 			return;
 		}
 		set_transient( $lock_key, 1, 5 ); // 5-second lock expiry
 
-		$did_work = false;
 		try {
 		// Load this object's levels and omit those marked switch or retire.
 		$operation ??= new PMPro_Level_Resolution_Operation( $bundle_id );
@@ -1307,8 +1259,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$marked = array_map( 'intval', array_merge( (array) $disc['marked_one_time_ids'], (array) $disc['marked_recurring_ids'] ) );
 		$one_time_ids = array_values( array_diff( array_map( 'intval', (array) $disc['one_time_ids'] ), $marked ) );
 		$recurring_ids = array_values( array_diff( array_map( 'intval', (array) $disc['recurring_ids'] ), $marked ) );
-		$state = array( 'valid_ids' => array_values( array_merge( $one_time_ids, $recurring_ids ) ), 'one_time_ids' => $one_time_ids, 'recurring_ids' => $recurring_ids, 'stale_ids' => $disc['stale_ids'], 'marked_one_time_ids' => (array) $disc['marked_one_time_ids'], 'marked_recurring_ids' => (array) $disc['marked_recurring_ids'], 'operation' => $operation );
-		
+		$state = array( 'valid_ids' => array_values( array_merge( $one_time_ids, $recurring_ids ) ), 'one_time_ids' => $one_time_ids, 'recurring_ids' => $recurring_ids, 'stale_ids' => $disc['stale_ids'], 'marked_one_time_ids' => (array) $disc['marked_one_time_ids'], 'marked_recurring_ids' => (array) $disc['marked_recurring_ids'], 'owned_ids' => $disc['owned_ids'], 'listed_ids' => $disc['listed_ids'], 'operation' => $operation );
+
 		// Read bundle pricing context from post meta.
 		$selling_option = get_post_meta( $bundle_id, 'tutor_course_selling_option', true );
 		$price_type = get_post_meta( $bundle_id, '_tutor_course_price_type', true );
@@ -1323,37 +1275,30 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$is_paid_selling_option = in_array( $selling_option, array( 'subscription', 'one_time', 'both', 'all' ), true );
 		if ( '' !== $selling_option && ( 'free' === $price_type || $regular_price <= 0 ) && ! $is_paid_selling_option ) {
 			$this->report_reconcile_result( $op = $this->build_reconcile_result( $bundle_id, 'free', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_free_branch( $bundle_id, $state ) ) ); $this->clean_up_stale_level_ids( $bundle_id, $state, $op );
-			$did_work = true;
 			return;
 		}
 		if ( 'membership' === $selling_option ) {
 			$this->report_reconcile_result( $op = $this->build_reconcile_result( $bundle_id, 'membership', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_membership_branch( $bundle_id, $state ) ) ); $this->clean_up_stale_level_ids( $bundle_id, $state, $op );
-			$did_work = true;
 			return;
 		}
 		if ( 'subscription' === $selling_option ) {
 			$this->report_reconcile_result( $op = $this->build_reconcile_result( $bundle_id, 'subscription', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_subscription_branch( $bundle_id, $state, 'course-bundle' ) ) ); $this->clean_up_stale_level_ids( $bundle_id, $state, $op );
-			$did_work = true;
 			return;
 		}
 		if ( 'one_time' === $selling_option ) {
 			$this->report_reconcile_result( $op = $this->build_reconcile_result( $bundle_id, 'one_time', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_one_time_branch( $bundle_id, $state, 'course-bundle' ) ) ); $this->clean_up_stale_level_ids( $bundle_id, $state, $op );
-			$did_work = true;
 			return;
 		}
 		if ( 'both' === $selling_option || 'all' === $selling_option ) {
 			$this->handle_both_and_all_branch( $bundle_id, $state, 'course-bundle' );
-			$did_work = true;
 		}
 		$this->clean_up_stale_level_ids( $bundle_id, $state );
 		} catch ( PMPro_Level_Resolution_Failure $e ) {
 			// Prior, discovery or checked branch failure: one incomplete report and no further writes.
-			$this->report_reconcile_result( array( 'object_id' => $bundle_id, 'branch' => ( 'free' === get_post_meta( $bundle_id, '_tutor_course_price_type', true ) ) ? 'free' : (string) get_post_meta( $bundle_id, 'tutor_course_selling_option', true ), 'intent' => array( 'selling_option' => get_post_meta( $bundle_id, 'tutor_course_selling_option', true ), 'price_type' => get_post_meta( $bundle_id, '_tutor_course_price_type', true ) ), 'reason' => 'incomplete_discovery' ) ); $did_work = true;
+			$this->report_reconcile_result( array( 'object_id' => $bundle_id, 'branch' => ( 'free' === get_post_meta( $bundle_id, '_tutor_course_price_type', true ) ) ? 'free' : (string) get_post_meta( $bundle_id, 'tutor_course_selling_option', true ), 'intent' => array( 'selling_option' => get_post_meta( $bundle_id, 'tutor_course_selling_option', true ), 'price_type' => get_post_meta( $bundle_id, '_tutor_course_price_type', true ) ), 'reason' => 'incomplete_discovery' ) );
 		} finally {
-			// No-op runs release the lock so a follow-up save can reconcile; real work keeps the lock for TTL.
-			if ( ! $did_work ) {
-				delete_transient( $lock_key );
-			}
+			// Always release the lock, failures included, so the next save can reconcile.
+			delete_transient( $lock_key );
 		}
 	}
 
@@ -1476,14 +1421,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * work uses the same gate as subscription: halt, runtime stop, or a non-empty
 	 * set with no `ok`/`committed_with_warning` skips update/insert. Empty
 	 * `recurring_ids` is a vacuous deletion pass. After the gate, only an
-	 * ownership-`allowed` first one-time is updated and priced; insert runs
-	 * only when snapshot `one_time_ids` is empty and price is positive. Insert
+	 * ownership-`allowed` first one-time is updated and priced; insert runs only
+	 * with no survivor, a positive price, and no unmarked one-time level owned or listed. Insert
 	 * order is insert, current-meta append, markers, course page ensure plus
-	 * SELECT, checked group-add, then pricing. Extra one-time IDs stay evidence.
+	 * SELECT, checked group-add, then pricing. Owned extra one-time levels are retired.
 	 * Group-add is insert-only. Page ensure/SELECT is courses only.
 	 *
 	 * @param int    $object_id Course or bundle post ID.
-	 * @param array  $state    Snapshot with `one_time_ids`, `recurring_ids`, `stale_ids`.
+	 * @param array  $state    Snapshot with `one_time_ids`, `recurring_ids`, `stale_ids`, `owned_ids`, `listed_ids`.
 	 * @param string $post_type `courses` or `course-bundle`.
 	 * @return array List of `array( int $level_id, string $code )` from the applicator.
 	 */
@@ -1498,7 +1443,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			if ( 'course-bundle' === $post_type && $price <= 0 ) { $price = floatval( $this->calculate_bundle_regular_price( $object_id ) ); }
 			list( $lid, $extra ) = self::one_time_survivor_and_extras( $object_id, $one_time, $state['operation'] ?? null ); foreach ( $extra as $xid ) { $out[] = array( $xid, PMPro_Level_Removal::remove( $xid, $object_id, 'retire', $state['operation'] ?? null ) ); }
 			if ( $lid ) { if ( 'allowed' === PMPro_Level_Deletion_Guard::classify_relationship( $lid, $object_id, $post_type ) ) { $this->update_one_time_survivor_level( $lid ); $this->price_one_time_level( $object_id, $lid, $post_type, $price ); } }
-			elseif ( $price > 0 && array() === $one_time ) {
+			elseif ( $price > 0 && ! self::one_time_insert_blocked( $one_time, $state ) ) {
 				$lid = $this->insert_one_time_level( $object_id );
 				if ( $lid && $this->append_current_pmpro_level_meta( $object_id, $lid ) && $this->write_one_time_ownership_markers( $object_id, $lid, $post_type ) ) {
 					$go = true;
@@ -1536,6 +1481,24 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$own = array_values( array_filter( $own, function ( $id ) use ( $operation, $resolved ) { return in_array( $operation ? (string) $resolved['rows'][ $id ]['marker'] : PMPro_Level_Sale_Rule::get_marker( (int) $id ), array( '', 'unpublish' ), true ); } ) );
 		if ( ! $own ) { $own = PMPro_Level_Sale_Rule::reactivate( (int) $object_id, 'one_time', $operation ); return array( (int) ( $own[0] ?? 0 ), array() ); }
 		return array( (int) $own[0], array_slice( $own, 1 ) );
+	}
+
+	/**
+	 * Whether an existing one-time level blocks inserting a new one for this object.
+	 *
+	 * A level the object owns, or lists in `_tutorpress_pmpro_levels`, blocks the insert.
+	 * An unowned, unlisted level, found only through a page row or the object's group, doesn't.
+	 *
+	 * @since 1.0.9
+	 * @param int[] $one_time Unmarked one-time level IDs from discovery.
+	 * @param array $state    Reconcile state with `owned_ids` and `listed_ids`.
+	 * @return bool
+	 */
+	private static function one_time_insert_blocked( array $one_time, array $state ): bool {
+		foreach ( $one_time as $id ) {
+			if ( in_array( $id, $state['owned_ids'], true ) || in_array( $id, $state['listed_ids'], true ) ) { return true; }
+		}
+		return false;
 	}
 
 	/**
@@ -1927,7 +1890,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * - 'all' (Everything): Individual options + full-site membership (admin-managed)
 	 * 
 	 * Backend reconciliation logic is identical for both:
-	 * - Auto-creates one-time level if missing (when price is set)
+	 * - Inserts a one-time level when a price is set and the object owns or lists no unmarked one
 	 * - Turns on the one-time survivor and recurring plans a switch retired
 	 * - Preserves all existing subscription plans
 	 * - Does NOT delete any levels
@@ -1949,9 +1912,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 		
 		$existing_level_id = self::one_time_survivor_and_extras( $course_id, $one_time, $state['operation'] ?? null )[0];
 		PMPro_Level_Sale_Rule::reactivate( $course_id, 'recurring', $state['operation'] ?? null );
-		// With no survivor and no unmarked one-time level, auto-create one (if price is set)
+		// With no survivor and no unmarked one-time level owned or listed, insert one (if price is set)
 		if ( ! $existing_level_id ) {
-			if ( array() === $one_time ) {
+			if ( ! self::one_time_insert_blocked( $one_time, $state ) ) {
 			$regular_price = get_post_meta( $course_id, 'tutor_course_price', true );
 			$regular_price = ! empty( $regular_price ) ? floatval( $regular_price ) : 0.0;
 			
@@ -2079,7 +2042,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @param int    $object_id Course or bundle post ID.
 	 * @param string $mode      `reconcile_course` or `reconcile_bundle`.
 	 * @param PMPro_Level_Resolution_Operation $operation Checked operation; stays failed on an incomplete result.
-	 * @return array Discovery result, or the incomplete result.
+	 * @return array Discovery result with `owned_ids` and `listed_ids`, or the incomplete result.
 	 */
 	private function discover_reconcile_levels( $object_id, $mode, PMPro_Level_Resolution_Operation $operation ) {
 		try {
@@ -2095,7 +2058,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 		$ids = array_values( array_diff( $res['original_ids'], $res['excluded_ids'] ) );
 		$ids = array_merge( $ids, array_values( array_diff( array_keys( $rows ), $ids ) ) );
-		return array( 'incomplete' => false, 'ids' => $ids, 'stale_ids' => $res['stale_ids'], 'rows' => $rows, 'one_time_ids' => $res['one_time'], 'recurring_ids' => $res['recurring'], 'marked_one_time_ids' => $marked['one_time'], 'marked_recurring_ids' => $marked['recurring'] );
+		return array( 'incomplete' => false, 'ids' => $ids, 'stale_ids' => $res['stale_ids'], 'rows' => $rows, 'one_time_ids' => $res['one_time'], 'recurring_ids' => $res['recurring'], 'marked_one_time_ids' => $marked['one_time'], 'marked_recurring_ids' => $marked['recurring'], 'owned_ids' => $res['owned'], 'listed_ids' => $res['listed_ids'] );
 	}
 
 	/**
@@ -2427,119 +2390,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 			'one_time_ids'  => array_values( array_unique( $one_time_ids ) ),
 			'recurring_ids' => array_values( array_unique( $recurring_ids ) ),
 		);
-	}
-
-	/**
-	 * Writes the ownership markers for a level that auto-create has just inserted.
-	 * For a course it also writes the page row and the course group mapping.
-	 * For a bundle it writes the group mapping.
-	 *
-	 * Does not repair existing levels, replace postmeta, or set pricing.
-	 *
-	 * @param int    $oid Course or bundle post ID.
-	 * @param int    $lid Newly inserted PMPro level ID.
-	 * @param string $pt  Post type (`courses` or `course-bundle`).
-	 * @return bool|void True when the course markers, the course page, and the course group mapping read back, or the bundle mapping result.
-	 */
-	private function link_new_one_time_level( $oid, $lid, $pt ) {
-		$oid = (int) $oid; $lid = (int) $lid;
-		if ( $oid <= 0 || $lid <= 0 ) { return; }
-		$marked = $this->write_one_time_ownership_markers( $oid, $lid, $pt );
-		if ( 'course-bundle' === $pt ) { return self::add_level_to_course_group( $oid, $lid, $pt ); }
-		if ( ! class_exists( '\\TUTORPRESS_PMPRO\\PMPro_Association' ) ) {
-			require_once $this->path . 'includes/utilities/class-pmpro-association.php';
-		}
-		\TUTORPRESS_PMPRO\PMPro_Association::ensure_course_level_association( $oid, $lid );
-		global $wpdb;
-		$page = (bool) $wpdb->get_var( $wpdb->prepare( "SELECT page_id FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d", $lid, $oid ) );
-		$group = self::add_level_to_course_group( $oid, $lid, $pt );
-		return $marked && $page && true === $group;
-	}
-
-	/**
-	 * Auto-create a one-time PMPro level when selling_option is one_time.
-	 *
-	 * Auto-create discovery is listed-postmeta-only. Incomplete and both/others return
-	 * without auto-create mutation. Free and subscription use the typed applicator.
-	 * One-time targets listed live recurring when price is positive; a `switch` level can be the survivor.
-	 *
-	 * @param int    $object_id   The course or bundle ID.
-	 * @param string $object_type 'course' or 'bundle'.
-	 * @param PMPro_Level_Resolution_Operation|null $operation Optional checked operation.
-	 * @return void
-	 */
-	private function auto_create_one_time_level( $object_id, $object_type, ?PMPro_Level_Resolution_Operation $operation = null ) {
-		// Only proceed if this is a course or bundle post.
-		$post_type = get_post_type( $object_id );
-		$valid_post_types = array( 'courses', 'course-bundle' );
-		if ( ! in_array( $post_type, $valid_post_types ) ) {
-			return;
-		}
-
-		// Only create/delete levels for published content. Drafts should not create PMPro levels yet.
-		$post = get_post( $object_id );
-		if ( ! $post || 'publish' !== $post->post_status ) {
-			return;
-		}
-
-		// Check selling_option value (use standard Tutor Core meta key)
-		$selling_option = get_post_meta( $object_id, 'tutor_course_selling_option', true );
-		// Auto-create listed-postmeta discovery. Free/subscription/both do not mutate here.
-		// One-time uses the typed applicator when price is positive.
-		if ( ! in_array( $selling_option, array( 'one_time', 'subscription', 'both' ), true ) ) {
-			// Membership/other: fall through to discovery, then the no-deletion return.
-		}
-
-		// Listed-postmeta-only auto-create discovery. Incomplete returns with no mutation.
-
-		$disc = $this->discover_pmpro_levels( $object_id, 'auto_create' ); if ( ! empty( $disc['incomplete'] ) ) { return; }
-		$marked = array_map( 'intval', array_merge( (array) $disc['marked_one_time_ids'], (array) $disc['marked_recurring_ids'] ) );
-		$one_time_ids = array_values( array_diff( array_map( 'intval', (array) $disc['one_time_ids'] ), $marked ) );
-		$recurring_ids = array_values( array_diff( array_map( 'intval', (array) $disc['recurring_ids'] ), $marked ) );
-		$valid_ids = array_values( array_merge( $one_time_ids, $recurring_ids ) );
-
-		if ( empty( $valid_ids ) && ! empty( $disc['stale_ids'] ) ) {
-			// Stale listed IDs remain in current meta for reconcile.
-		}
-
-		$price_type = get_post_meta( $object_id, '_tutor_course_price_type', true );
-		$auto_create_state = array( 'stale_ids' => isset( $disc['stale_ids'] ) ? $disc['stale_ids'] : array(), 'operation' => $operation );
-		if ( 'free' === $price_type ) { // listed live all via typed applicator; reconcile still runs.
-			$this->apply_typed_live_deletes( $object_id, $valid_ids, $auto_create_state ); return;
-		}
-		if ( 'subscription' === $selling_option ) { // listed live one-time via typed applicator; reconcile still runs.
-			$this->apply_typed_live_deletes( $object_id, $one_time_ids, $auto_create_state ); return;
-		}
-
-		if ( 'one_time' !== $selling_option ) {
-			// Both/others: no auto-create meta rewrite or deletion.
-			return;
-		}
-
-		$regular_price = get_post_meta( $object_id, 'tutor_course_price', true );
-		if ( empty( $regular_price ) || $regular_price <= 0 ) {
-			return; // Auto-create no-deletion/no-upsert.
-		}
-
-		$out = $this->apply_typed_live_deletes( $object_id, $recurring_ids, $auto_create_state );
-		if ( ! self::removal_rows_allow_follow_up( $out ) ) { return; }
-		list( $lid, $extra ) = self::one_time_survivor_and_extras( $object_id, $one_time_ids, $operation );
-		if ( $lid ) {
-			foreach ( $extra as $xid ) { PMPro_Level_Removal::remove( $xid, $object_id, 'retire', $operation ); }
-			if ( 'allowed' === PMPro_Level_Deletion_Guard::classify_relationship( $lid, $object_id, $post_type ) ) {
-				$this->update_one_time_survivor_level( $lid );
-				$this->price_one_time_level( $object_id, $lid, $post_type, floatval( $regular_price ) );
-			}
-		} elseif ( array() === $one_time_ids ) {
-			$lid = $this->insert_one_time_level( $object_id );
-			if ( $lid && $this->append_current_pmpro_level_meta( $object_id, $lid ) ) {
-				$evidence = $this->link_new_one_time_level( $object_id, $lid, $post_type );
-				if ( true !== $evidence ) {
-					return;
-				}
-				$this->price_one_time_level( $object_id, $lid, $post_type, floatval( $regular_price ) );
-			}
-		}
 	}
 
 	/**
