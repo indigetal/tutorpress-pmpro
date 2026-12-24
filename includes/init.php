@@ -1269,12 +1269,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$regular_price = $this->calculate_bundle_regular_price( $bundle_id );
 			
 		// Branch handling: free / membership / subscription / one_time / both / all
-		// Note: For bundles, if regular_price = 0 (all courses free), treat as free
-		// IMPORTANT: Only treat as free if selling_option is NOT set to a paid option
-		// (TutorPress bundles default to price_type='free', but selling_option takes precedence)
+		// A paid selling option wins over a course total of 0 and over a missing price type, which reads as 'free'.
+		// On a published bundle a stored 'free' wins instead: one-time levels are removed and none is inserted.
+		// Drafts are excluded because an autosave can store 'free' without the instructor choosing it.
 		$is_paid_selling_option = in_array( $selling_option, array( 'subscription', 'one_time', 'both', 'all' ), true );
-		if ( '' !== $selling_option && ( 'free' === $price_type || $regular_price <= 0 ) && ! $is_paid_selling_option ) {
-			$this->report_reconcile_result( $op = $this->build_reconcile_result( $bundle_id, 'free', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_free_branch( $bundle_id, $state ) ) ); $this->clean_up_stale_level_ids( $bundle_id, $state, $op );
+		$is_stored_free = 'publish' === get_post_status( $bundle_id )
+			&& in_array( $selling_option, array( 'one_time', 'both', 'all' ), true )
+			&& 'free' === get_metadata_raw( 'post', $bundle_id, '_tutor_course_price_type', true );
+		if ( $is_stored_free || ( '' !== $selling_option && ( 'free' === $price_type || $regular_price <= 0 ) && ! $is_paid_selling_option ) ) {
+			$free_state = $is_stored_free ? array( 'valid_ids' => $one_time_ids ) + $state : $state;
+			$this->report_reconcile_result( $op = $this->build_reconcile_result( $bundle_id, 'free', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_free_branch( $bundle_id, $free_state ) ) ); $this->clean_up_stale_level_ids( $bundle_id, $state, $op );
 			return;
 		}
 		if ( 'membership' === $selling_option ) {
@@ -1290,7 +1294,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			return;
 		}
 		if ( 'both' === $selling_option || 'all' === $selling_option ) {
-			$this->handle_both_and_all_branch( $bundle_id, $state, 'course-bundle' );
+			$this->handle_both_and_all_branch( $bundle_id, array( 'course_total' => $regular_price ) + $state, 'course-bundle' );
 		}
 		$this->clean_up_stale_level_ids( $bundle_id, $state );
 		} catch ( PMPro_Level_Resolution_Failure $e ) {
@@ -1373,7 +1377,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$one_time = isset( $state['one_time_ids'] ) ? (array) $state['one_time_ids'] : array();
 		$recurring = isset( $state['recurring_ids'] ) ? (array) $state['recurring_ids'] : array();
 		$out = $this->apply_typed_live_deletes( $object_id, $one_time, $state );
-		if ( self::removal_rows_allow_follow_up( $out ) ) { PMPro_Level_Sale_Rule::reactivate( $object_id, 'recurring', $state['operation'] ?? null ); $type = get_post_type( $object_id ); foreach ( $recurring as $rid ) { $rid = (int) $rid; if ( 'allowed' !== PMPro_Level_Deletion_Guard::evaluate( $rid, $object_id, $type ) ) { continue; } if ( ! self::add_level_to_course_group( $object_id, $rid, $post_type ) ) { break; } } }
+		if ( self::removal_rows_allow_follow_up( $out ) ) { PMPro_Level_Sale_Rule::reactivate( $object_id, 'recurring', $state['operation'] ?? null ); foreach ( $recurring as $rid ) { $rid = (int) $rid; if ( 'allowed' !== PMPro_Level_Deletion_Guard::evaluate( $rid, $object_id, $post_type ) ) { continue; } if ( ! self::add_level_to_course_group( $object_id, $rid, $post_type ) ) { break; } } }
 		return $out;
 	}
 
@@ -1382,7 +1386,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 *
 	 * @param int   $bundle_id    Bundle post ID.
 	 * @param int   $level_id     PMPro membership level ID.
-	 * @param float $bundle_price Instructor-set bundle price (PMPro checkout amount).
+	 * @param float $bundle_price PMPro checkout amount: the bundle's own price, or its course total when it has none.
 	 * @return void
 	 */
 	private function set_bundle_pricing_meta( $bundle_id, $level_id, $bundle_price ) {
@@ -1408,8 +1412,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 			update_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price', $bundle_price );
 		}
 
-		update_post_meta( $bundle_id, 'tutor_course_sale_price', $bundle_price );
-		update_post_meta( $bundle_id, '_tutor_course_price_type', 'paid' );
+		// A course total isn't a price the instructor entered, so it is never stored as the bundle's sale price.
+		if ( floatval( get_post_meta( $bundle_id, 'tutor_course_price', true ) ) > 0 ) {
+			update_post_meta( $bundle_id, 'tutor_course_sale_price', $bundle_price );
+		}
 
 		$this->log( '[TP-PMPRO] set_bundle_pricing_meta bundle=' . $bundle_id . ' level_id=' . $level_id . ' bundle_price=' . $bundle_price . ' total_value=' . $total_value );
 	}
@@ -1519,6 +1525,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 *
 	 * initial_payment is 0 until a pricing helper runs. Does not write ownership
 	 * markers, `_tutorpress_pmpro_levels`, page rows, or group mappings.
+	 * Expiration is stored as 0 and '0', PMPro's own values for no expiration.
 	 *
 	 * @param int $oid Course or bundle post ID.
 	 * @return int New level ID, or 0 on failure.
@@ -1526,7 +1533,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	private function insert_one_time_level( $oid ) {
 		global $wpdb; $oid = (int) $oid; if ( $oid <= 0 || ! isset( $wpdb->pmpro_membership_levels ) ) { return 0; }
 		$signups = ( 'publish' === get_post_status( $oid ) ) ? 1 : 0;
-		$ok = $wpdb->insert( $wpdb->pmpro_membership_levels, array( 'name' => get_the_title( $oid ) . ' (One-time)', 'description' => (string) get_post_field( 'post_excerpt', $oid ), 'initial_payment' => 0, 'billing_amount' => 0, 'cycle_number' => 0, 'cycle_period' => '', 'billing_limit' => 0, 'trial_limit' => 0, 'trial_amount' => 0.0, 'allow_signups' => $signups ), array( '%s', '%s', '%f', '%f', '%d', '%s', '%d', '%d', '%f', '%d' ) );
+		$ok = $wpdb->insert( $wpdb->pmpro_membership_levels, array( 'name' => get_the_title( $oid ) . ' (One-time)', 'description' => (string) get_post_field( 'post_excerpt', $oid ), 'initial_payment' => 0, 'billing_amount' => 0, 'cycle_number' => 0, 'cycle_period' => '', 'billing_limit' => 0, 'trial_limit' => 0, 'trial_amount' => 0.0, 'allow_signups' => $signups, 'expiration_number' => 0, 'expiration_period' => '0' ), array( '%s', '%s', '%f', '%f', '%d', '%s', '%d', '%d', '%f', '%d', '%d', '%s' ) );
 		$id = ( false !== $ok ) ? (int) $wpdb->insert_id : 0; if ( $id <= 0 ) { return 0; }
 		if ( 0 === $signups ) { PMPro_Level_Sale_Rule::set_marker( $id, 'unpublish' ); }
 		return $id;
@@ -1571,8 +1578,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	/**
 	 * Store checked one-time sale pricing on a course level.
 	 *
-	 * Writes `initial_payment` plus regular/sale levelmeta. Courses only; missing
-	 * PMPro meta APIs or a non-course post type return false. Does not write
+	 * Writes `initial_payment` plus regular/sale levelmeta. Courses only: the
+	 * caller dispatches on post type. Missing PMPro meta APIs return false. Does not write
 	 * reverse ownership (that belongs on the marker helper).
 	 *
 	 * @param int   $oid   Course post ID.
@@ -1581,7 +1588,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @return bool
 	 */
 	private function set_one_time_sale_pricing( $oid, $lid, $price ) {
-		$oid = (int) $oid; $lid = (int) $lid; $price = floatval( $price ); if ( $oid <= 0 || $lid <= 0 || 'courses' !== get_post_type( $oid ) || ! function_exists( 'update_pmpro_membership_level_meta' ) || ! function_exists( 'delete_pmpro_membership_level_meta' ) ) { return false; }
+		$oid = (int) $oid; $lid = (int) $lid; $price = floatval( $price ); if ( $oid <= 0 || $lid <= 0 || ! function_exists( 'update_pmpro_membership_level_meta' ) || ! function_exists( 'delete_pmpro_membership_level_meta' ) ) { return false; }
 		global $wpdb; if ( false === $wpdb->update( $wpdb->pmpro_membership_levels, array( 'initial_payment' => $price ), array( 'id' => $lid ), array( '%f' ), array( '%d' ) ) ) { return false; }
 		update_pmpro_membership_level_meta( $lid, 'tutorpress_regular_price', $price ); $sale = floatval( get_post_meta( $oid, 'tutor_course_sale_price', true ) );
 		if ( $sale > 0 && $sale < $price ) { update_pmpro_membership_level_meta( $lid, 'tutorpress_sale_price', $sale ); } else { delete_pmpro_membership_level_meta( $lid, 'tutorpress_sale_price' ); }
@@ -1592,9 +1599,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * Store checked one-time bundle checkout and display pricing.
 	 *
 	 * Distinct from void `set_bundle_pricing_meta()`: this returns false when PMPro
-	 * meta APIs are missing or the level-row update fails. Writes checkout amount,
-	 * strikethrough totals, and `_tutor_course_price_type`. Does not write post
-	 * meta `tutor_course_sale_price`.
+	 * meta APIs are missing or the level-row update fails. Writes checkout amount
+	 * and strikethrough totals. Does not write post meta `tutor_course_sale_price`.
 	 *
 	 * @param int   $oid   Bundle post ID.
 	 * @param int   $lid   PMPro level ID.
@@ -1606,7 +1612,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 		global $wpdb; if ( false === $wpdb->update( $wpdb->pmpro_membership_levels, array( 'initial_payment' => $price ), array( 'id' => $lid ), array( '%f' ), array( '%d' ) ) ) { return false; }
 		$total = $this->calculate_bundle_regular_price( $oid );
 		update_pmpro_membership_level_meta( $lid, 'tutorpress_bundle_price', $price ); update_pmpro_membership_level_meta( $lid, 'tutorpress_bundle_total_value', $total ); update_pmpro_membership_level_meta( $lid, 'tutorpress_regular_price', $total ); update_pmpro_membership_level_meta( $lid, 'tutorpress_sale_price', $price );
-		update_post_meta( $oid, '_tutor_course_price_type', 'paid' );
 		return true;
 	}
 
@@ -1704,36 +1709,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @param int    $object_id     Course ID (bundles should not call this method)
 	 * @param int    $level_id      PMPro level ID
 	 * @param float  $regular_price Regular price for validation (instructor-set)
-	 * @param string $post_type     Optional. Post type ('courses'). Auto-detected if not provided.
 	 * @return void
 	 */
-	private function handle_sale_price_for_one_time( $object_id, $level_id, $regular_price, $post_type = null ) {
+	private function handle_sale_price_for_one_time( $object_id, $level_id, $regular_price ) {
 		if ( ! function_exists( 'update_pmpro_membership_level_meta' ) || ! function_exists( 'delete_pmpro_membership_level_meta' ) ) {
 			return;
 		}
-
-		// Auto-detect post type if not provided
-		if ( null === $post_type ) {
-			$post_type = get_post_type( $object_id );
-		}
-
-		// Guard: Bundles don't use sale price logic (they have a single price)
-		if ( 'course-bundle' === $post_type ) {
-			if ( defined( 'TP_PMPRO_LOG' ) && TP_PMPRO_LOG ) {
-				error_log( '[TP-PMPRO] handle_sale_price_for_one_time skipped (bundles use direct pricing); bundle=' . $object_id . ' level=' . $level_id );
-			}
-			return;
-		}
-
-		// Validate post type (only courses should reach here)
-		if ( 'courses' !== $post_type ) {
-			if ( defined( 'TP_PMPRO_LOG' ) && TP_PMPRO_LOG ) {
-				error_log( '[TP-PMPRO] handle_sale_price_for_one_time skipped (invalid post_type: ' . $post_type . '); object=' . $object_id . ' level=' . $level_id );
-			}
-			return;
-		}
-
-		$object_label = ( 'course-bundle' === $post_type ) ? 'bundle' : 'course';
 
 		global $wpdb;
 
@@ -1748,11 +1729,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 		);
 
 		// Store regular price in meta (for display and runtime filters to reference)
-		// For bundles: regular_price is auto-calculated sum of course prices
 		// For courses: regular_price is instructor-set
 		update_pmpro_membership_level_meta( $level_id, 'tutorpress_regular_price', $regular_price );
 
-		// Read sale price from post meta (same meta key for both courses and bundles)
+		// Read sale price from post meta
 		$sale_price = get_post_meta( $object_id, 'tutor_course_sale_price', true );
 		$sale_price = ! empty( $sale_price ) ? floatval( $sale_price ) : 0.0;
 
@@ -1761,23 +1741,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		if ( $is_valid_sale ) {
 			// Store sale price in meta (for runtime filters to use)
-			// Sale price is instructor-set for both courses and bundles
 			update_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price', $sale_price );
-			
-			// Store reference to bundle or course (if not already set)
-			// This ensures we can identify which bundle/course this level belongs to
-			if ( 'course-bundle' === $post_type ) {
-				if ( ! get_pmpro_membership_level_meta( $level_id, 'tutorpress_bundle_id', true ) ) {
-					update_pmpro_membership_level_meta( $level_id, 'tutorpress_bundle_id', $object_id );
-				}
-			} else {
-				if ( ! get_pmpro_membership_level_meta( $level_id, 'tutorpress_course_id', true ) ) {
-					update_pmpro_membership_level_meta( $level_id, 'tutorpress_course_id', $object_id );
-				}
-			}
-			
+
 			if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
-				error_log( '[TP-PMPRO] stored_sale_price_one_time level_id=' . $level_id . ' ' . $object_label . '=' . $object_id . ' sale_price=' . $sale_price . ' regular_price=' . $regular_price );
+				error_log( '[TP-PMPRO] stored_sale_price_one_time level_id=' . $level_id . ' course=' . $object_id . ' sale_price=' . $sale_price . ' regular_price=' . $regular_price );
 			}
 		} else {
 			// Sale price removed or invalid - clean up sale meta
@@ -1785,10 +1752,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 			
 			if ( $sale_price > 0 ) {
 				// Log validation failure for debugging
-				$this->log( '[TP-PMPRO] invalid_sale_price level_id=' . $level_id . ' ' . $object_label . '=' . $object_id . ' sale_price=' . $sale_price . ' regular_price=' . $regular_price . ' reason=sale_must_be_less_than_regular' );
+				$this->log( '[TP-PMPRO] invalid_sale_price level_id=' . $level_id . ' course=' . $object_id . ' sale_price=' . $sale_price . ' regular_price=' . $regular_price . ' reason=sale_must_be_less_than_regular' );
 			} else {
 				if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
-					error_log( '[TP-PMPRO] cleared_sale_price_one_time level_id=' . $level_id . ' ' . $object_label . '=' . $object_id );
+					error_log( '[TP-PMPRO] cleared_sale_price_one_time level_id=' . $level_id . ' course=' . $object_id );
 				}
 			}
 		}
@@ -1890,7 +1857,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * - 'all' (Everything): Individual options + full-site membership (admin-managed)
 	 * 
 	 * Backend reconciliation logic is identical for both:
-	 * - Inserts a one-time level when a price is set and the object owns or lists no unmarked one
+	 * - Inserts a one-time level when there is a price and the object owns or lists no unmarked one
+	 * - Prices a bundle that has no price of its own at its course total; a course has no fallback
 	 * - Turns on the one-time survivor and recurring plans a switch retired
 	 * - Preserves all existing subscription plans
 	 * - Does NOT delete any levels
@@ -1912,12 +1880,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 		
 		$existing_level_id = self::one_time_survivor_and_extras( $course_id, $one_time, $state['operation'] ?? null )[0];
 		PMPro_Level_Sale_Rule::reactivate( $course_id, 'recurring', $state['operation'] ?? null );
-		// With no survivor and no unmarked one-time level owned or listed, insert one (if price is set)
+		$regular_price = floatval( get_post_meta( $course_id, 'tutor_course_price', true ) );
+		// Only a bundle's reconcile passes `course_total`.
+		if ( $regular_price <= 0 ) { $regular_price = floatval( $state['course_total'] ?? 0 ); }
+		// With no survivor and no unmarked one-time level owned or listed, insert one (if there is a price)
 		if ( ! $existing_level_id ) {
 			if ( ! self::one_time_insert_blocked( $one_time, $state ) ) {
-			$regular_price = get_post_meta( $course_id, 'tutor_course_price', true );
-			$regular_price = ! empty( $regular_price ) ? floatval( $regular_price ) : 0.0;
-			
 			if ( $regular_price > 0 ) {
 				global $wpdb;
 				$signups = ( 'publish' === get_post_status( $course_id ) ) ? 1 : 0;
@@ -1932,6 +1900,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 					'trial_limit'     => 0,
 					'trial_amount'    => 0.0,
 					'allow_signups'   => $signups,
+					'expiration_number' => 0,
+					'expiration_period' => '0',
 				);
 				$wpdb->insert( $wpdb->pmpro_membership_levels, $insert_data );
 				$level_id = (int) $wpdb->insert_id;
@@ -1955,11 +1925,19 @@ if ( ! defined( 'ABSPATH' ) ) {
 						return;
 					}
 					
-					// Handle sale price for the newly created one-time level
-					$this->handle_sale_price_for_one_time( $course_id, $level_id, $regular_price );
-
+					// Price the newly created one-time level
 					if ( 'course-bundle' === $post_type ) {
 						$this->set_bundle_pricing_meta( $course_id, $level_id, $regular_price );
+					} else {
+						$this->handle_sale_price_for_one_time( $course_id, $level_id, $regular_price );
+					}
+
+					// Retry the ownership key once, only when it is confirmed missing. A failed count reads as null, so nothing is written.
+					$owner_rows = $wpdb->get_var( $wpdb->prepare(
+						"SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levelmeta} WHERE pmpro_membership_level_id = %d AND meta_key = %s", $level_id, $meta_key
+					) );
+					if ( '0' === $owner_rows && function_exists( 'add_pmpro_membership_level_meta' ) ) {
+						add_pmpro_membership_level_meta( $level_id, $meta_key, $course_id, true );
 					}
 
 					$one_time[] = $level_id; $m = get_post_meta( $course_id, '_tutorpress_pmpro_levels', true ); update_post_meta( $course_id, '_tutorpress_pmpro_levels', array_values( array_unique( array_map( 'intval', array_merge( is_array( $m ) ? $m : array(), array( $level_id ) ) ) ) ) );
@@ -1971,15 +1949,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 			}
 		} else {
 			// The one-time survivor gets the current price and sale
-			$regular_price = get_post_meta( $course_id, 'tutor_course_price', true );
-			$regular_price = ! empty( $regular_price ) ? floatval( $regular_price ) : 0.0;
-			
 			if ( $regular_price > 0 ) {
-				// Handle sale price (which will also update initial_payment)
-				$this->handle_sale_price_for_one_time( $course_id, $existing_level_id, $regular_price );
-
+				// Both helpers also update initial_payment
 				if ( 'course-bundle' === $post_type ) {
 					$this->set_bundle_pricing_meta( $course_id, $existing_level_id, $regular_price );
+				} else {
+					$this->handle_sale_price_for_one_time( $course_id, $existing_level_id, $regular_price );
 				}
 			}
 			

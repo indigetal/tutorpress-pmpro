@@ -136,8 +136,20 @@ try {
 	$nid = (int) $inv( 'insert_one_time_level', $h ); if ( '1' === (string) $wpdb->get_var( 'SELECT @@session.in_transaction' ) ) { $wpdb->query( 'COMMIT' ); } tutorpress_pmpro_lds_assert( $nid > 0 && 0 === (int) $inv( 'insert_one_time_level', 0 ) && (string) $nid === (string) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $nid ) ), 'ins' );
 	tutorpress_pmpro_lds_assert( true === $inv( 'append_current_pmpro_level_meta', $h, $nid ) && in_array( $nid, array_map( 'intval', (array) get_post_meta( $h, '_tutorpress_pmpro_levels', true ) ), true ), 'meta' ); update_post_meta( $h, '_tutorpress_pmpro_levels', array( $lid + 3, $lid + 14 ) );
 	tutorpress_pmpro_lds_assert( true === $inv( 'write_one_time_ownership_markers', $h, $nid ) && '' === (string) get_pmpro_membership_level_meta( $nid, 'tutorpress_managed', true ) && (string) $h === (string) get_pmpro_membership_level_meta( $nid, 'tutorpress_course_id', true ), 'mark' );
-	tutorpress_pmpro_lds_assert( false === $inv( 'set_one_time_sale_pricing', $lid + 8, $nid, 9 ) && true === $inv( 'set_one_time_sale_pricing', $h, $nid, 9 ) && 9.0 === (float) $wpdb->get_var( $wpdb->prepare( "SELECT initial_payment FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $nid ) ), 'sale' );
-	tutorpress_pmpro_lds_assert( true === $inv( 'set_one_time_bundle_pricing', $lid + 8, $nid, 4 ) && 4.0 === (float) $wpdb->get_var( $wpdb->prepare( "SELECT initial_payment FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $nid ) ) && 'paid' === get_post_meta( $lid + 8, '_tutor_course_price_type', true ), 'bundle' );
+	tutorpress_pmpro_lds_assert(
+		true === $inv( 'set_one_time_sale_pricing', $h, $nid, 9 )
+		&& 9.0 === (float) $wpdb->get_var( $wpdb->prepare(
+			"SELECT initial_payment FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $nid
+		) ),
+		'sale'
+	);
+	tutorpress_pmpro_lds_assert(
+		true === $inv( 'set_one_time_bundle_pricing', $lid + 8, $nid, 4 )
+		&& 4.0 === (float) $wpdb->get_var( $wpdb->prepare(
+			"SELECT initial_payment FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $nid
+		) ),
+		'bundle'
+	);
 	tutorpress_pmpro_lds_pass( '13B2' );
 	$levels = $wpdb->pmpro_membership_levels;
 	$wpdb->update( $levels, array( 'billing_limit' => 7 ), array( 'id' => $w ), array( '%d' ), array( '%d' ) );
