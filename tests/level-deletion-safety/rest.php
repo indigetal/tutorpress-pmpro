@@ -756,8 +756,13 @@ try {
 	$wpdb->last_error = ''; $held = $bill13( $r13 );
 	$zero = $ctl->update_subscription_plan( $ask13( '/tutorpress/v1/subscriptions/' . $r13, array( 'id' => $r13, 'object_id' => $ac, 'payment_type' => 'recurring' ), 4 ) );
 	remove_filter( 'query', $zf ); $wpdb->last_error = '';
-	$zero_seen = $see13( $zero );
-	tutorpress_pmpro_lds_assert( true === $zeroed && true === $zero_seen[0] && 4 !== $zero_seen[1] && (int) $held === $zero_seen[1] && $held === $bill13( $r13 ), '13b-read-zero' );
+	tutorpress_pmpro_lds_assert(
+		true === $zeroed
+		&& array( 500, 'update_failed' ) === $err( $zero )
+		&& '4' !== $held
+		&& $held === $bill13( $r13 ),
+		'13b-read-zero'
+	);
 	$rf = function( $sql ) use ( $wpdb, $r13 ) {
 		if ( 0 === stripos( ltrim( $sql ), 'SELECT *' ) && false !== strpos( $sql, $wpdb->pmpro_membership_levels ) && false !== strpos( $sql, 'WHERE id = ' . $r13 ) ) {
 			return 'SELECT no_such_13b_col FROM ' . $wpdb->pmpro_membership_levels . ' WHERE id = ' . (int) $r13;

@@ -443,11 +443,9 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 			return $validation;
 		}
 
-		if ( ! function_exists( 'pmpro_insert_or_replace' ) && ! class_exists( 'PMPro_Membership_Level' ) ) {
+		if ( ! class_exists( 'PMPro_Membership_Level' ) ) {
 			return TutorPress_Subscription_Utils::format_error_response( __( 'Paid Memberships Pro is not available for creating levels.', 'tutorpress-pmpro' ), 'pmpro_not_available', 400 );
 		}
-
-		global $wpdb;
 
 		$recurring_limit = $this->validate_supplied_recurring_limit( $request );
 		if ( is_wp_error( $recurring_limit ) ) {
@@ -503,29 +501,9 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 			$db_level_data['expiration_period'] = $expiration['period'];
 		}
 
-		// Insert level using PMPro helper if available
-		if ( function_exists( 'pmpro_insert_or_replace' ) ) {
-			$table = $wpdb->pmpro_membership_levels;
-			$format = array();
-			foreach ( $db_level_data as $k => $v ) {
-				$format[] = is_int( $v ) ? '%d' : ( is_float( $v ) ? '%f' : '%s' );
-			}
-			$result = pmpro_insert_or_replace( $table, $db_level_data, $format );
-			if ( ! $result ) {
-				return TutorPress_Subscription_Utils::format_error_response( __( 'Failed to create PMPro level.', 'tutorpress-pmpro' ), 'database_error', 500 );
-			}
-			$level_id = is_array( $result ) && isset( $result['id'] ) ? intval( $result['id'] ) : intval( $wpdb->insert_id );
-		} else {
-			// Fallback direct insert
-			$insert = $wpdb->insert( $wpdb->pmpro_membership_levels, $db_level_data );
-			if ( $insert === false ) {
-				return TutorPress_Subscription_Utils::format_error_response( __( 'Failed to create PMPro level.', 'tutorpress-pmpro' ), 'database_error', 500 );
-			}
-			$level_id = intval( $wpdb->insert_id );
-		}
-
+		$level_id = \TUTORPRESS_PMPRO\PMPro_Level_Writer::insert( $db_level_data );
 		if ( ! $level_id ) {
-			return TutorPress_Subscription_Utils::format_error_response( __( 'Failed to determine new level ID.', 'tutorpress-pmpro' ), 'database_error', 500 );
+			return TutorPress_Subscription_Utils::format_error_response( __( 'Failed to create PMPro level.', 'tutorpress-pmpro' ), 'database_error', 500 );
 		}
 
 		if ( 0 === $rule ) {
@@ -575,8 +553,8 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 			$existing[] = $level_id;
 			update_post_meta( $object_id, $meta_key, array_values( array_unique( $existing ) ) );
 
-			// Note: Sale price handling for one-time purchases happens in reconciliation logic
-			// (reconcile_course_levels/reconcile_bundle_levels calls handle_sale_price_for_one_time)
+			// One-time plans get their price and sale from the next course or bundle save, in
+			// reconcile_course_levels or reconcile_bundle_levels.
 
 			// Persist any UI-only meta (sale_price etc.) if present in mapper output
 			if ( isset( $level_data['meta'] ) && is_array( $level_data['meta'] ) ) {
@@ -728,33 +706,9 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 			$update_data['expiration_period'] = $expiration['period'];
 		}
 
-		// Apply update via PMPro level functions if available
-		$updated = false;
-		// If there are no level fields to update, skip DB/update calls and consider as updated
-		if ( empty( $update_data ) ) {
-			// No structural PMPro level fields to update; we'll still persist UI-only meta below.
-			$updated = true;
-		} else {
-		if ( function_exists( 'pmpro_updateMembershipLevel' ) ) {
-			$level_arr = (array) $level;
-			$level_arr = array_merge( $level_arr, $update_data );
-
-			$result = pmpro_updateMembershipLevel( $level_arr );
-
-			$updated = $result !== false;
-		} else {
-			// Fallback: direct DB update (not ideal)
-			global $wpdb;
-			$format = array();
-			foreach ( $update_data as $value ) {
-				$format[] = is_int( $value ) ? '%d' : ( is_float( $value ) ? '%f' : '%s' );
-			}
-			$result = $wpdb->update( $wpdb->pmpro_membership_levels, $update_data, array( 'id' => $plan_id ), $format, array( '%d' ) );
-			$updated = false !== $result;
-			}
-		}
-
-		if ( ! $updated ) {
+		// A request without level fields still saves the options and meta below. An unconfirmed write stops here:
+		// the level may have been deleted, and its meta would be orphaned.
+		if ( $update_data && ! \TUTORPRESS_PMPRO\PMPro_Level_Writer::update( $plan_id, $update_data ) ) {
 			return TutorPress_Subscription_Utils::format_error_response( __( 'Failed to update PMPro level.', 'tutorpress-pmpro' ), 'update_failed', 500 );
 		}
 
@@ -896,6 +850,8 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 			return TutorPress_Subscription_Utils::format_error_response( __( 'Paid Memberships Pro is not available.', 'tutorpress-pmpro' ), 'pmpro_not_available', 400 );
 		}
 
+		// PMPro's cached level can carry display fields or a changed price, so copy the stored row.
+		unset( $GLOBALS['pmpro_levels'][ $plan_id ] );
 		$level = pmpro_getLevel( $plan_id );
 		if ( ! $level ) {
 			return new WP_Error( 'level_not_found', __( 'PMPro level not found.', 'tutorpress-pmpro' ), [ 'status' => 404 ] );
@@ -916,20 +872,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 		$rule    = \TUTORPRESS_PMPRO\PMPro_Level_Sale_Rule::rule_value( (int) $object_id, $kind );
 		$data['allow_signups'] = $rule;
 
-		global $wpdb;
-		if ( function_exists( 'pmpro_insert_or_replace' ) ) {
-			$table = $wpdb->pmpro_membership_levels;
-			$format = array();
-			foreach ( $data as $v ) {
-				$format[] = is_int( $v ) ? '%d' : ( is_float( $v ) ? '%f' : '%s' );
-			}
-			$res = pmpro_insert_or_replace( $table, $data, $format );
-			$new_id = is_array( $res ) && isset( $res['id'] ) ? intval( $res['id'] ) : intval( $wpdb->insert_id );
-		} else {
-			$wpdb->insert( $wpdb->pmpro_membership_levels, $data );
-			$new_id = intval( $wpdb->insert_id );
-		}
-
+		$new_id = \TUTORPRESS_PMPRO\PMPro_Level_Writer::insert( $data );
 		if ( ! $new_id ) {
 			return TutorPress_Subscription_Utils::format_error_response( __( 'Failed to duplicate PMPro level.', 'tutorpress-pmpro' ), 'database_error', 500 );
 		}

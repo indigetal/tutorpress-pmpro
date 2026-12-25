@@ -172,6 +172,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		require_once $this->path . 'includes/utilities/class-pmpro-level-deletion-coordinator.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-removal-state.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-resolver.php';
+		require_once $this->path . 'includes/utilities/class-pmpro-level-writer.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-sale-rule.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-removal.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-retired-billing.php';
@@ -1394,14 +1395,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$level_id     = (int) $level_id;
 		$bundle_price = floatval( $bundle_price );
 
-		global $wpdb;
-		$wpdb->update(
-			$wpdb->pmpro_membership_levels,
-			array( 'initial_payment' => $bundle_price ),
-			array( 'id' => $level_id ),
-			array( '%f' ),
-			array( '%d' )
-		);
+		// The meta below is written even when the price isn't confirmed: skipping it could leave an old sale price in use.
+		PMPro_Level_Writer::update( $level_id, array( 'initial_payment' => $bundle_price ) );
 
 		$total_value = $this->calculate_bundle_regular_price( $bundle_id );
 
@@ -1511,13 +1506,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * Zero recurring billing fields on an existing one-time survivor level.
 	 *
 	 * Leaves initial_payment alone; sale/bundle helpers own checkout amount.
-	 * `$wpdb->update` returning 0 (already zeroed) is success; only SQL false fails.
+	 * Already zeroed is success. False means the stored values weren't confirmed.
 	 *
 	 * @param int $lid PMPro level ID.
 	 * @return bool
 	 */
 	private function update_one_time_survivor_level( $lid ) {
-		global $wpdb; $lid = (int) $lid; return ( $lid > 0 && isset( $wpdb->pmpro_membership_levels ) ) ? ( false !== $wpdb->update( $wpdb->pmpro_membership_levels, array( 'billing_amount' => 0, 'cycle_number' => 0, 'cycle_period' => '', 'billing_limit' => 0 ), array( 'id' => $lid ), array( '%f', '%d', '%s', '%d' ), array( '%d' ) ) ) : false;
+		global $wpdb; $lid = (int) $lid; return $lid > 0 && isset( $wpdb->pmpro_membership_levels ) && PMPro_Level_Writer::update( $lid, array( 'billing_amount' => 0, 'cycle_number' => 0, 'cycle_period' => '', 'billing_limit' => 0 ) );
 	}
 
 	/**
@@ -1533,8 +1528,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	private function insert_one_time_level( $oid ) {
 		global $wpdb; $oid = (int) $oid; if ( $oid <= 0 || ! isset( $wpdb->pmpro_membership_levels ) ) { return 0; }
 		$signups = ( 'publish' === get_post_status( $oid ) ) ? 1 : 0;
-		$ok = $wpdb->insert( $wpdb->pmpro_membership_levels, array( 'name' => get_the_title( $oid ) . ' (One-time)', 'description' => (string) get_post_field( 'post_excerpt', $oid ), 'initial_payment' => 0, 'billing_amount' => 0, 'cycle_number' => 0, 'cycle_period' => '', 'billing_limit' => 0, 'trial_limit' => 0, 'trial_amount' => 0.0, 'allow_signups' => $signups, 'expiration_number' => 0, 'expiration_period' => '0' ), array( '%s', '%s', '%f', '%f', '%d', '%s', '%d', '%d', '%f', '%d', '%d', '%s' ) );
-		$id = ( false !== $ok ) ? (int) $wpdb->insert_id : 0; if ( $id <= 0 ) { return 0; }
+		$id = PMPro_Level_Writer::insert( array( 'name' => get_the_title( $oid ) . ' (One-time)', 'description' => (string) get_post_field( 'post_excerpt', $oid ), 'initial_payment' => 0, 'billing_amount' => 0, 'cycle_number' => 0, 'cycle_period' => '', 'billing_limit' => 0, 'trial_limit' => 0, 'trial_amount' => 0.0, 'allow_signups' => $signups, 'expiration_number' => 0, 'expiration_period' => '0' ) );
+		if ( $id <= 0 ) { return 0; }
 		if ( 0 === $signups ) { PMPro_Level_Sale_Rule::set_marker( $id, 'unpublish' ); }
 		return $id;
 	}
@@ -1579,8 +1574,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * Store checked one-time sale pricing on a course level.
 	 *
 	 * Writes `initial_payment` plus regular/sale levelmeta. Courses only: the
-	 * caller dispatches on post type. Missing PMPro meta APIs return false. Does not write
-	 * reverse ownership (that belongs on the marker helper).
+	 * caller dispatches on post type. Missing PMPro meta APIs or an unconfirmed level
+	 * price return false before any meta is written. Does not write reverse ownership.
 	 *
 	 * @param int   $oid   Course post ID.
 	 * @param int   $lid   PMPro level ID.
@@ -1589,7 +1584,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 */
 	private function set_one_time_sale_pricing( $oid, $lid, $price ) {
 		$oid = (int) $oid; $lid = (int) $lid; $price = floatval( $price ); if ( $oid <= 0 || $lid <= 0 || ! function_exists( 'update_pmpro_membership_level_meta' ) || ! function_exists( 'delete_pmpro_membership_level_meta' ) ) { return false; }
-		global $wpdb; if ( false === $wpdb->update( $wpdb->pmpro_membership_levels, array( 'initial_payment' => $price ), array( 'id' => $lid ), array( '%f' ), array( '%d' ) ) ) { return false; }
+		if ( ! PMPro_Level_Writer::update( $lid, array( 'initial_payment' => $price ) ) ) { return false; }
 		update_pmpro_membership_level_meta( $lid, 'tutorpress_regular_price', $price ); $sale = floatval( get_post_meta( $oid, 'tutor_course_sale_price', true ) );
 		if ( $sale > 0 && $sale < $price ) { update_pmpro_membership_level_meta( $lid, 'tutorpress_sale_price', $sale ); } else { delete_pmpro_membership_level_meta( $lid, 'tutorpress_sale_price' ); }
 		return true;
@@ -1599,7 +1594,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * Store checked one-time bundle checkout and display pricing.
 	 *
 	 * Distinct from void `set_bundle_pricing_meta()`: this returns false when PMPro
-	 * meta APIs are missing or the level-row update fails. Writes checkout amount
+	 * meta APIs are missing or the level price isn't confirmed. Writes checkout amount
 	 * and strikethrough totals. Does not write post meta `tutor_course_sale_price`.
 	 *
 	 * @param int   $oid   Bundle post ID.
@@ -1609,7 +1604,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 */
 	private function set_one_time_bundle_pricing( $oid, $lid, $price ) {
 		$oid = (int) $oid; $lid = (int) $lid; $price = floatval( $price ); if ( $oid <= 0 || $lid <= 0 || ! function_exists( 'update_pmpro_membership_level_meta' ) ) { return false; }
-		global $wpdb; if ( false === $wpdb->update( $wpdb->pmpro_membership_levels, array( 'initial_payment' => $price ), array( 'id' => $lid ), array( '%f' ), array( '%d' ) ) ) { return false; }
+		if ( ! PMPro_Level_Writer::update( $lid, array( 'initial_payment' => $price ) ) ) { return false; }
 		$total = $this->calculate_bundle_regular_price( $oid );
 		update_pmpro_membership_level_meta( $lid, 'tutorpress_bundle_price', $price ); update_pmpro_membership_level_meta( $lid, 'tutorpress_bundle_total_value', $total ); update_pmpro_membership_level_meta( $lid, 'tutorpress_regular_price', $total ); update_pmpro_membership_level_meta( $lid, 'tutorpress_sale_price', $price );
 		return true;
@@ -1716,17 +1711,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 			return;
 		}
 
-		global $wpdb;
-
 		// Always store the regular price in initial_payment.
 		// Dynamic filters will calculate active price at checkout/display time
-		$wpdb->update(
-			$wpdb->pmpro_membership_levels,
-			array( 'initial_payment' => $regular_price ),
-			array( 'id' => $level_id ),
-			array( '%f' ),
-			array( '%d' )
-		);
+		// The meta below is written even when the price isn't confirmed: skipping it could leave an ended sale in use.
+		PMPro_Level_Writer::update( $level_id, array( 'initial_payment' => $regular_price ) );
 
 		// Store regular price in meta (for display and runtime filters to reference)
 		// For courses: regular_price is instructor-set
@@ -1788,17 +1776,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 			return;
 		}
 
-		global $wpdb;
-
 		// Always store regular price in initial_payment (no runtime computation)
 		// Dynamic filters will calculate active price at checkout/display time
-		$wpdb->update(
-			$wpdb->pmpro_membership_levels,
-			array( 'initial_payment' => $regular_initial_payment ),
-			array( 'id' => $level_id ),
-			array( '%f' ),
-			array( '%d' )
-		);
+		// The meta below is written even when the price isn't confirmed: skipping it could leave an ended sale in use.
+		PMPro_Level_Writer::update( $level_id, array( 'initial_payment' => $regular_initial_payment ) );
 
 		// Store regular price in meta (for display and runtime filters to reference)
 		update_pmpro_membership_level_meta( $level_id, 'tutorpress_regular_price', $regular_initial_payment );
@@ -1903,8 +1884,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 					'expiration_number' => 0,
 					'expiration_period' => '0',
 				);
-				$wpdb->insert( $wpdb->pmpro_membership_levels, $insert_data );
-				$level_id = (int) $wpdb->insert_id;
+				$level_id = PMPro_Level_Writer::insert( $insert_data );
 				
 				if ( $level_id > 0 ) {
 					if ( 0 === $signups ) {

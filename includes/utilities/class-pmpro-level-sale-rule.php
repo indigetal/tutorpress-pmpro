@@ -129,25 +129,7 @@ class PMPro_Level_Sale_Rule {
 		if ( $level_id <= 0 || ( 0 !== $value && 1 !== $value ) || empty( $wpdb->pmpro_membership_levels ) ) {
 			return false;
 		}
-		$wpdb->update(
-			$wpdb->pmpro_membership_levels,
-			array( 'allow_signups' => $value ),
-			array( 'id' => $level_id ),
-			array( '%d' ),
-			array( '%d' )
-		);
-		unset( $GLOBALS['pmpro_levels'][ $level_id ] );
-		$wpdb->last_error = '';
-		$signups          = $wpdb->get_var(
-			$wpdb->prepare(
-				"SELECT allow_signups FROM {$wpdb->pmpro_membership_levels} WHERE id = %d",
-				$level_id
-			)
-		);
-		if ( null === $signups || false === $signups || '' !== (string) $wpdb->last_error ) {
-			return false;
-		}
-		return $value === (int) $signups;
+		return PMPro_Level_Writer::update( $level_id, array( 'allow_signups' => $value ) );
 	}
 
 	/**
