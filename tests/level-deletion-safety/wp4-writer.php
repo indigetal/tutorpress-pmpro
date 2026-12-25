@@ -1,5 +1,5 @@
 <?php
-/** WP4 writer rules on bundles: what a save sells, stores and leaves alone. */
+/** WP4 writer rules: what a bundle save sells, stores and leaves alone, and the one group a course keeps. */
 require_once __DIR__ . '/wp4-helpers.php';
 global $wpdb; $failed = false; $posts = array(); $token = bin2hex( random_bytes( 8 ) );
 $read = function ( $sql, ...$a ) use ( $wpdb ) {
@@ -9,6 +9,7 @@ $read = function ( $sql, ...$a ) use ( $wpdb ) {
 };
 $lv = $wpdb->pmpro_membership_levels; $lm = $wpdb->pmpro_membership_levelmeta; $mark = array();
 $lg = $wpdb->pmpro_membership_levels_groups; $gr = $wpdb->pmpro_groups; $held = array(); $level = 0;
+$mine = array( $lv => array(), $gr => array() );
 // Rows this run created: they carry its token in their name and have an id above the starting id.
 $own = fn( $t, $above ) => $read( "SELECT id FROM {$t} WHERE name LIKE %s AND id > %d", "%{$token}%", $above );
 $drop = function ( $sql, ...$a ) use ( $wpdb, &$failed ) {
@@ -23,6 +24,7 @@ $make = function ( $key, $type ) use ( &$posts, $token ) {
 };
 try {
 	$make( 'part', 'courses' ); $make( 'free', 'course-bundle' ); $make( 'both', 'course-bundle' );
+	$make( 'kept', 'courses' );
 	// Nothing may already link a level or group to these posts: reconcile would act on it.
 	foreach ( $posts as $key => $id ) {
 		$links = fn( $id ) => array_merge(
@@ -114,18 +116,45 @@ try {
 	$got['sale'] = metadata_exists( 'post', $both, 'tutor_course_sale_price' );
 	$want = array( 'zero' => array( array(), false ), 'insert' => true, 'reprice' => true, 'sale' => false );
 	tutorpress_pmpro_lds_assert( $want === $got, 'bundle-total ' . wp_json_encode( $got ) );
+	// PMPro ends a member's other levels in a group at checkout, so every switch must keep the course's one group.
+	$kept = $posts['kept']; $meta = fn( $key ) => get_post_meta( $kept, $key, true ); $now = array();
+	$old = array( $lv => $own( $lv, 0 ), $gr => $own( $gr, 0 ) );
+	$once = array( 'one_time', 20, 1 );
+	$steps = array( $once, array( 'subscription', 20, 0 ), $once, array( 'both', 25, 1 ) );
+	foreach ( $steps as $n => list( $option, $price, $count ) ) {
+		update_post_meta( $kept, '_tutor_course_price_type', 'paid' );
+		update_post_meta( $kept, 'tutor_course_price', $price );
+		update_post_meta( $kept, 'tutor_course_selling_option', $option );
+		$ok = 'paid' === $type( $kept ) && $option === $meta( 'tutor_course_selling_option' );
+		tutorpress_pmpro_lds_assert( $ok, 'kept-fixture ' . $option );
+		$init->reconcile_course_levels( $kept ); tpwp4_commit(); $was = $now;
+		$now = array_values( array_diff( $own( $lv, $mark[ $lv ] ), $old[ $lv ] ) );
+		$groups = array_values( array_diff( $own( $gr, $mark[ $gr ] ), $old[ $gr ] ) );
+		array_push( $mine[ $lv ], ...$now ); array_push( $mine[ $gr ], ...$groups );
+		if ( 0 === $n ) { $first = $now[0] ?? 0; $home = $groups[0] ?? 0; }
+		$got = array(
+			'group' => $home > 0 && array( $home ) === $groups,
+			'stored' => (string) $home === $meta( '_tutorpress_pmpro_group_id' ),
+			'levels' => $count === count( $now ) && $now === ( $meta( '_tutorpress_pmpro_levels' ) ?: array() ),
+			'mapped' => $now === $read( "SELECT level FROM {$lg} WHERE `group` = %d", $home ),
+			'price' => $now === $read( $paid, $now[0] ?? 0, $price ),
+			'first' => ( 0 === $n ? $now : array() ) === $read( "SELECT id FROM {$lv} WHERE id = %d", $first ),
+			'same' => 3 !== $n || $now === $was,
+		);
+		tutorpress_pmpro_lds_assert( ! in_array( false, $got, true ), "group-kept {$option} " . wp_json_encode( $got ) );
+	}
 	tutorpress_pmpro_lds_assert( array() === $GLOBALS['tpwp4']['http'], 'no-http' );
 	tutorpress_pmpro_lds_pass( 'wp4-writer' );
 } catch ( Throwable $ex ) {
 	fwrite( STDERR, $ex->getMessage() . ' ' . $ex->getFile() . ':' . $ex->getLine() . "\n" ); $failed = true;
 } finally {
 	try { tpwp4_commit();
-		// The member pair and the seeded level id are remembered, so they are cleaned even if the level row is gone.
+		// The member pair, the seeded level and the ids in $mine are cleaned even if their own row is gone.
 		$member = "DELETE FROM {$wpdb->pmpro_memberships_users} WHERE user_id = %d AND membership_id = %d";
 		if ( $held ) { $drop( $member, ...$held ); }
 		if ( $mark ) {
-			$levels = array_unique( array_filter( array( $level, ...$own( $lv, $mark[ $lv ] ) ) ) );
-			$groups = $own( $gr, $mark[ $gr ] );
+			$levels = array_unique( array_filter( array( $level, ...$mine[ $lv ], ...$own( $lv, $mark[ $lv ] ) ) ) );
+			$groups = array_unique( array( ...$mine[ $gr ], ...$own( $gr, $mark[ $gr ] ) ) );
 			$pair = "DELETE FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d AND page_id = %d";
 			foreach ( $levels as $id ) {
 				foreach ( $posts as $pid ) { $drop( $pair, $id, $pid ); }

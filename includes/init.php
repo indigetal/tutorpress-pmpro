@@ -1312,18 +1312,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 		if ( is_array( $op ) && ( ! empty( $op['reason'] ) || ! empty( $op['unprocessed_ids'] ) ) ) { return; }
 		$oid = (int) $oid; $ids = array_values( array_filter( array_map( 'intval', (array) ( isset( $state['stale_ids'] ) ? $state['stale_ids'] : array() ) ) ) ); if ( ! $ids ) { return; } if ( ! class_exists( '\\TUTORPRESS_PMPRO\\PMPro_Level_Cleanup' ) ) { require_once $this->path . 'includes/utilities/class-pmpro-level-cleanup.php'; }
 		foreach ( $ids as $sid ) { $out = PMPro_Level_Cleanup::cleanup_missing_level( $oid, (int) $sid ); if ( 'ok' !== $out ) { error_log( '[TP-PMPRO] stale_cleanup object=' . $oid . ' level=' . (int) $sid . ' result=' . sanitize_key( (string) $out ) ); return; } }
-		PMPro_Level_Cleanup::delete_owned_empty_group( $oid );
 	}
 
 	/**
 	 * Remove a typed live ID set for reconciliation, each ID on its own through
 	 * PMPro_Level_Removal::remove() with cause `switch`. No result stops the loop.
-	 * The legacy empty-group helper runs only when the removal gate passes and
-	 * snapshot `stale_ids` is empty.
+	 * The object keeps its level group, even with no levels left in it.
 	 *
 	 * @param int   $oid   Course or bundle post ID.
 	 * @param array $ids   Live level IDs to delete.
-	 * @param array $state Snapshot with optional `stale_ids` (unapplied here).
+	 * @param array $state Snapshot with optional `operation`.
 	 * @return array List of `array( int $level_id, string $code )`.
 	 */
 	private function apply_typed_live_deletes( $oid, $ids, $state = array() ) {
@@ -1331,7 +1329,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$operation = $state['operation'] ?? null;
 		if ( $operation && ( $operation->incomplete || $oid <= 0 || $operation->object_id !== $oid ) ) { $operation->fail(); }
 		foreach ( $ids as $lid ) { $out[] = array( $lid, PMPro_Level_Removal::remove( $lid, $oid, 'switch', $operation ) ); }
-		if ( self::removal_rows_allow_follow_up( $out ) && empty( array_filter( array_map( 'intval', (array) ( isset( $state['stale_ids'] ) ? $state['stale_ids'] : array() ) ) ) ) ) { self::delete_course_level_group_if_empty( $oid ); }
 		return $out;
 	}
 
@@ -2180,14 +2177,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 			update_post_meta( $object_id, 'tutor_course_sale_price', '' );
 			update_post_meta( $object_id, 'tutor_course_selling_option', 'free' );
 
-			// Try immediately, then retry after PMPro finishes deleting level-group rows.
-			self::delete_course_level_group_if_empty( $object_id );
-			$skip = PMPro_Level_Deletion_Coordinator::deletion_listener_suppressed();
-			add_action( 'shutdown', function() use ( $object_id, $skip ) {
-				if ( $skip ) { return; }
-				self::delete_course_level_group_if_empty( $object_id );
-			}, 999 );
-
 			$this->log( '[TP-PMPRO] cleanup_deleted_pmpro_level_meta transitioned_to_free deleted_level=' . $level_id . ' ' . $owner_context['object_label'] . '=' . $object_id );
 			return;
 		}
@@ -2413,7 +2402,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * Creates a group named "Course: {Title}" or "Bundle: {Title}" with allow_multiple_selections = false
 	 * so users can only select one pricing option per course/bundle.
 	 *
-	 * Also syncs the group name with the current title to handle renames.
+	 * Replaces a stored group that no longer exists. Returns an id only when it is confirmed stored for the object.
 	 *
 	 * @since 1.6.0
 	 * @since 1.7.0 Added bundle support
@@ -2478,24 +2467,26 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 
 		// Check if group already exists (stored in post meta)
-		$existing_group_id = absint( get_post_meta( $object_id, '_tutorpress_pmpro_group_id', true ) );
+		$stored_group_id   = get_post_meta( $object_id, '_tutorpress_pmpro_group_id', true );
+		$existing_group_id = absint( $stored_group_id );
 		if ( $existing_group_id ) {
-			if ( function_exists( 'pmpro_get_level_group' ) ) {
-				$group = pmpro_get_level_group( $existing_group_id );
-				if ( $group ) {
-					if ( defined( 'TP_PMPRO_LOG' ) && TP_PMPRO_LOG ) {
-						$object_label = ( 'course-bundle' === $post_type ) ? 'bundle' : 'course';
-						error_log( '[TP-PMPRO] get_or_create_course_level_group found_existing_group=' . $existing_group_id . ' ' . $object_label . '=' . $object_id );
-					}
-					return (int) $existing_group_id;
+			// pmpro_get_level_group() reports a failed read as a missing group, and when it finds no groups it moves every level into a new one.
+			$group_count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_groups} WHERE id = %d", $existing_group_id ) );
+			if ( (int) $group_count > 0 ) {
+				if ( defined( 'TP_PMPRO_LOG' ) && TP_PMPRO_LOG ) {
+					$object_label = ( 'course-bundle' === $post_type ) ? 'bundle' : 'course';
+					error_log( '[TP-PMPRO] get_or_create_course_level_group found_existing_group=' . $existing_group_id . ' ' . $object_label . '=' . $object_id );
 				}
+				return (int) $existing_group_id;
 			}
 
 			if ( defined( 'TP_PMPRO_LOG' ) && TP_PMPRO_LOG ) {
 				$object_label = ( 'course-bundle' === $post_type ) ? 'bundle' : 'course';
-				error_log( '[TP-PMPRO] get_or_create_course_level_group stale_group_id=' . $existing_group_id . ' ' . $object_label . '=' . $object_id . ' blog_id=' . get_current_blog_id() );
+				error_log( '[TP-PMPRO] get_or_create_course_level_group ' . ( null === $group_count ? 'unread_group_id=' : 'stale_group_id=' ) . $existing_group_id . ' ' . $object_label . '=' . $object_id . ' blog_id=' . get_current_blog_id() );
 			}
-			return false;
+			if ( null === $group_count ) {
+				return false;
+			}
 		}
 
 		// Create new group
@@ -2503,7 +2494,19 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$group_id = pmpro_create_level_group( $group_name, false );
 
 		if ( $group_id ) {
-			update_post_meta( $object_id, '_tutorpress_pmpro_group_id', $group_id );
+			update_post_meta( $object_id, '_tutorpress_pmpro_group_id', $group_id, $stored_group_id );
+			wp_cache_delete( $object_id, 'post_meta' );
+			// A failed count reads as null: the id may be stored, so the group is deleted only on a confirmed 0.
+			$stored_count = $wpdb->get_var( $wpdb->prepare(
+				"SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s AND meta_value = %s", $object_id, '_tutorpress_pmpro_group_id', (string) $group_id
+			) );
+			if ( ! $stored_count ) {
+				$deleted = '0' === $stored_count && pmpro_delete_level_group( $group_id );
+				if ( defined( 'TP_PMPRO_LOG' ) && TP_PMPRO_LOG ) {
+					error_log( '[TP-PMPRO] get_or_create_course_level_group FAILED (group id ' . ( null === $stored_count ? 'not confirmed' : 'not stored' ) . '); group=' . $group_id . ' group_deleted=' . ( $deleted ? 'yes' : 'no' ) . ' object=' . $object_id . ' blog_id=' . get_current_blog_id() );
+				}
+				return false;
+			}
 			if ( defined( 'TP_PMPRO_LOG' ) && TP_PMPRO_LOG ) {
 				$object_label = ( 'course-bundle' === $post_type ) ? 'bundle' : 'course';
 				error_log( '[TP-PMPRO] get_or_create_course_level_group created_group=' . $group_id . ' name="' . $group_name . '" ' . $object_label . '=' . $object_id . ' blog_id=' . get_current_blog_id() );
@@ -2554,101 +2557,42 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		global $wpdb;
 		$mapping_table = $wpdb->pmpro_membership_levels_groups;
-		$pair_ids = $wpdb->get_col( $wpdb->prepare(
-			"SELECT id FROM {$mapping_table} WHERE level = %d AND `group` = %d ORDER BY id ASC",
-			$level_id,
-			$group_id
-		) );
-		if ( ! is_array( $pair_ids ) || '' !== $wpdb->last_error ) {
+		$group_sql = $wpdb->prepare( "SELECT `group` FROM {$mapping_table} WHERE level = %d", $level_id );
+		$group_ids = $wpdb->get_col( $group_sql );
+		if ( ! is_array( $group_ids ) || '' !== $wpdb->last_error ) {
 			return false;
 		}
 
 		$object_label = ( 'course-bundle' === $post_type ) ? 'bundle' : 'course';
 
-		if ( ! $pair_ids ) {
+		if ( array( (int) $group_id ) !== array_map( 'intval', $group_ids ) ) {
 			pmpro_add_level_to_group( $level_id, $group_id );
+			$add_error = $wpdb->last_error;
 
-			$pair_ids = $wpdb->get_col( $wpdb->prepare(
-				"SELECT id FROM {$mapping_table} WHERE level = %d AND `group` = %d ORDER BY id ASC",
-				$level_id,
-				$group_id
-			) );
-			if ( ! is_array( $pair_ids ) || '' !== $wpdb->last_error ) {
-				return false;
-			}
-
-			if ( ! $pair_ids ) {
-				$inserted = $wpdb->insert(
-					$mapping_table,
-					array(
-						'group' => (int) $group_id,
-						'level' => (int) $level_id,
-					),
-					array( '%d', '%d' )
-				);
-				if ( false === $inserted || '' !== $wpdb->last_error ) {
-					if ( defined( 'TP_PMPRO_LOG' ) && TP_PMPRO_LOG ) {
-						$wpdb_error = $wpdb->last_error ? $wpdb->last_error : 'none';
-						error_log( '[TP-PMPRO] add_level_to_course_group FAILED (direct insert also failed); level=' . $level_id . ' group=' . $group_id . ' ' . $object_label . '=' . $object_id . ' blog_id=' . get_current_blog_id() . ' wpdb_error=' . $wpdb_error );
-					}
-					return false;
-				}
-
-				$pair_ids = $wpdb->get_col( $wpdb->prepare(
-					"SELECT id FROM {$mapping_table} WHERE level = %d AND `group` = %d ORDER BY id ASC",
-					$level_id,
-					$group_id
-				) );
-				if ( ! is_array( $pair_ids ) || '' !== $wpdb->last_error || ! $pair_ids ) {
-					return false;
-				}
-
+			// PMPro returns nothing and inserts even when its delete fails, so check every group row of the level.
+			$group_ids = $wpdb->get_col( $group_sql );
+			if ( '' !== $wpdb->last_error || array( (int) $group_id ) !== array_map( 'intval', $group_ids ) ) {
 				if ( defined( 'TP_PMPRO_LOG' ) && TP_PMPRO_LOG ) {
-					error_log( '[TP-PMPRO] add_level_to_course_group SUCCESS (fallback direct insert); level=' . $level_id . ' group=' . $group_id . ' ' . $object_label . '=' . $object_id . ' blog_id=' . get_current_blog_id() );
+					error_log( '[TP-PMPRO] add_level_to_course_group FAILED (group is not the only one after pmpro_add_level_to_group); level=' . $level_id . ' group=' . $group_id . ' ' . $object_label . '=' . $object_id . ' blog_id=' . get_current_blog_id() . ' wpdb_error=' . ( $wpdb->last_error ?: $add_error ?: 'none' ) );
 				}
+				return false;
 			} elseif ( defined( 'TP_PMPRO_LOG' ) && TP_PMPRO_LOG ) {
 				error_log( '[TP-PMPRO] add_level_to_course_group SUCCESS; level=' . $level_id . ' group=' . $group_id . ' ' . $object_label . '=' . $object_id . ' blog_id=' . get_current_blog_id() );
 			}
-		}
-
-		if ( $pair_ids ) {
-			$retained_id = (int) array_shift( $pair_ids );
-			foreach ( $pair_ids as $duplicate_id ) {
-				$deleted = $wpdb->delete(
-					$mapping_table,
-					array(
-						'id'    => (int) $duplicate_id,
-						'level' => (int) $level_id,
-						'group' => (int) $group_id,
-					),
-					array( '%d', '%d', '%d' )
-				);
-				if ( false === $deleted || '' !== $wpdb->last_error ) {
-					return false;
-				}
-			}
-
-			$verified_ids = $wpdb->get_col( $wpdb->prepare(
-				"SELECT id FROM {$mapping_table} WHERE level = %d AND `group` = %d ORDER BY id ASC",
-				$level_id,
-				$group_id
-			) );
-			if ( ! is_array( $verified_ids ) || '' !== $wpdb->last_error || array( $retained_id ) !== array_map( 'intval', $verified_ids ) ) {
-				return false;
-			}
-
-			if ( defined( 'TP_PMPRO_LOG' ) && TP_PMPRO_LOG ) {
-				error_log( '[TP-PMPRO] add_level_to_course_group already in group; level=' . $level_id . ' group=' . $group_id . ' ' . $object_label . '=' . $object_id );
-		}
 			return true;
 		}
+
+		if ( defined( 'TP_PMPRO_LOG' ) && TP_PMPRO_LOG ) {
+			error_log( '[TP-PMPRO] add_level_to_course_group already in group; level=' . $level_id . ' group=' . $group_id . ' ' . $object_label . '=' . $object_id );
+		}
+		return true;
 	}
 
 
 	/**
 	 * Delete the level group for a course or bundle if it's empty.
 	 *
-	 * Called when a course/bundle is deleted or has no more levels.
+	 * Unused: deleting the object removes its group through PMPro_Level_Cleanup::delete_owned_empty_group().
 	 *
 	 * @since 1.6.0
 	 * @since 1.7.0 Added bundle support

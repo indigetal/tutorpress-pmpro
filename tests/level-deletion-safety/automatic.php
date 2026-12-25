@@ -355,7 +355,6 @@ try {
 		&& false === strpos( $src, 'get_course_pmpro_state' )
 		&& false === strpos( $src, 'tutorpress_pmpro_level_deletion_blocked' )
 		&& false === strpos( $src, 'pmpro_delete_membership_level' )
-		&& 1 === substr_count( $src, 'delete_owned_empty_group' )
 		&& 1 === substr_count( $src, 'cleanup_missing_level' )
 		&& false === strpos( $srcf( 'apply_typed_live_deletes' ), 'cleanup_missing_level' ),
 		'15-src'
@@ -467,14 +466,18 @@ try {
 	foreach ( array( $lv_ins, $lv_fb, $lv_dup, $lv_oth ) as $lv15 ) { $wpdb->insert( $wpdb->pmpro_membership_levels, array( 'id' => $lv15, 'name' => 'tp15a-' . $lv15, 'description' => '', 'confirmation' => '', 'initial_payment' => 0, 'billing_amount' => 0, 'cycle_number' => 0, 'cycle_period' => '', 'billing_limit' => 0, 'trial_amount' => 0, 'trial_limit' => 0, 'allow_signups' => 0 ) ); }
 	update_post_meta( $p15, '_tutorpress_pmpro_group_id', $g_tgt );
 	$wpdb->insert( $wpdb->pmpro_membership_levels_groups, array( 'group' => $g_tgt, 'level' => $lv_dup ) ); $lo = (int) $wpdb->insert_id; $wpdb->insert( $wpdb->pmpro_membership_levels_groups, array( 'group' => $g_tgt, 'level' => $lv_dup ) ); $hi = (int) $wpdb->insert_id; $wpdb->insert( $wpdb->pmpro_membership_levels_groups, array( 'group' => $g_oth, 'level' => $lv_dup ) ); $oid = (int) $wpdb->insert_id; $wpdb->insert( $wpdb->pmpro_membership_levels_groups, array( 'group' => $g_tgt, 'level' => $lv_oth ) ); $xid = (int) $wpdb->insert_id; if ( '1' === (string) $wpdb->get_var( 'SELECT @@session.in_transaction' ) ) { $wpdb->query( 'COMMIT' ); }
-	$dup = $inv( 'add_level_to_course_group', $p15, $lv_dup, 'courses', null ); $kept = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels_groups} WHERE level = %d AND `group` = %d ORDER BY id ASC", $lv_dup, $g_tgt ) ) ); tutorpress_pmpro_lds_assert( true === $dup && $lo > 0 && $hi > $lo && array( $lo ) === $kept && 0 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levels_groups} WHERE id = %d", $hi ) ) && 1 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levels_groups} WHERE id = %d AND level = %d AND `group` = %d", $oid, $lv_dup, $g_oth ) ) && 1 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levels_groups} WHERE id = %d AND level = %d AND `group` = %d", $xid, $lv_oth, $g_tgt ) ), '15a-dup' );
+	$dup = $inv( 'add_level_to_course_group', $p15, $lv_dup, 'courses', null );
+	$dup_sql = "SELECT `group` FROM {$wpdb->pmpro_membership_levels_groups} WHERE level = %d";
+	tutorpress_pmpro_lds_assert( true === $dup && $lo > 0 && $hi > $lo && $oid > $hi
+		&& array( $g_tgt ) === array_map( 'intval', $wpdb->get_col( $wpdb->prepare( $dup_sql, $lv_dup ) ) )
+		&& (string) $g_tgt === $wpdb->get_var( $wpdb->prepare( $dup_sql . ' AND id = %d', $lv_oth, $xid ) ),
+		'15a-dup' );
 	$one = $inv( 'add_level_to_course_group', $p15, $lv_ins, 'courses', null ); tutorpress_pmpro_lds_assert( true === $one && 1 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levels_groups} WHERE level = %d AND `group` = %d", $lv_ins, $g_tgt ) ), '15a-one' );
-	$seen = 0; $fn = function( $sql ) use ( &$seen, $lv_fb, $g_tgt ) { if ( $seen || false === stripos( $sql, 'insert' ) || false === strpos( $sql, 'pmpro_membership_levels_groups' ) || false === strpos( $sql, (string) $lv_fb ) || false === strpos( $sql, (string) $g_tgt ) ) { return $sql; } $seen = 1; return 'SELECT 1'; }; $GLOBALS['tutorpress_pmpro_lds_reg']['hooks'][] = array( 'query', $fn ); add_filter( 'query', $fn ); $wpdb->last_error = ''; $fb = $inv( 'add_level_to_course_group', $p15, $lv_fb, 'courses', null ); remove_filter( 'query', $fn ); $wpdb->last_error = ''; tutorpress_pmpro_lds_assert( true === $fb && 1 === $seen && 1 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levels_groups} WHERE level = %d AND `group` = %d", $lv_fb, $g_tgt ) ), '15a-fb' );
 	tutorpress_pmpro_lds_pass( '15A' );
 	$tp15b_map = $wpdb->pmpro_membership_levels_groups;
 	$tp15b_fail = 'SELECT 1 FROM tp_lds_missing_15b';
-	$tp15b_has = function ( $sql, $level, $group ) use ( $tp15b_map ) {
-		return false !== strpos( $sql, $tp15b_map ) && false !== strpos( $sql, (string) (int) $level ) && false !== strpos( $sql, (string) (int) $group );
+	$tp15b_has = function ( $sql, $level ) use ( $tp15b_map ) {
+		return false !== strpos( $sql, $tp15b_map ) && false !== strpos( $sql, (string) (int) $level );
 	};
 	$tp15b_run = function ( $fn, $level ) use ( $inv, $p15, $wpdb ) {
 		$GLOBALS['tutorpress_pmpro_lds_reg']['hooks'][] = array( 'query', $fn );
@@ -486,84 +489,52 @@ try {
 		return $result;
 	};
 	$tp15b_seen = 0;
-	$tp15b_pre = function ( $sql ) use ( &$tp15b_seen, $tp15b_has, $lv_oth, $g_tgt, $tp15b_fail ) {
-		if ( $tp15b_seen || false === stripos( $sql, 'select' ) || ! $tp15b_has( $sql, $lv_oth, $g_tgt ) ) { return $sql; }
+	$tp15b_pre = function ( $sql ) use ( &$tp15b_seen, $tp15b_has, $lv_oth, $tp15b_fail ) {
+		if ( $tp15b_seen || false === stripos( $sql, 'select' ) || ! $tp15b_has( $sql, $lv_oth ) ) { return $sql; }
 		$tp15b_seen = 1;
 		return $tp15b_fail;
 	};
 	tutorpress_pmpro_lds_assert( false === $tp15b_run( $tp15b_pre, $lv_oth ) && 1 === $tp15b_seen, '15b-pre' );
-	$wpdb->delete( $tp15b_map, array( 'level' => (int) $lv_fb, 'group' => (int) $g_tgt ), array( '%d', '%d' ) );
-	tutorpress_pmpro_lds_assert( '' === $wpdb->last_error && '0' === (string) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$tp15b_map} WHERE level = %d AND `group` = %d", $lv_fb, $g_tgt ) ), '15b-fb-absent' );
 	$tp15b_seen = 0;
-	$tp15b_fb = function ( $sql ) use ( &$tp15b_seen, $tp15b_has, $lv_fb, $g_tgt, $tp15b_fail ) {
-		if ( $tp15b_seen > 1 || false === stripos( $sql, 'insert' ) || ! $tp15b_has( $sql, $lv_fb, $g_tgt ) ) { return $sql; }
-		++$tp15b_seen;
-		return 1 === $tp15b_seen ? 'SELECT 1' : $tp15b_fail;
-	};
-	tutorpress_pmpro_lds_assert( false === $tp15b_run( $tp15b_fb, $lv_fb ) && 2 === $tp15b_seen, '15b-fb' );
-	$wpdb->insert( $tp15b_map, array( 'group' => (int) $g_tgt, 'level' => (int) $lv_dup ), array( '%d', '%d' ) );
-	$tp15b_hi = (int) $wpdb->insert_id;
-	$tp15b_seen = 0;
-	$tp15b_del = function ( $sql ) use ( &$tp15b_seen, $tp15b_hi, $lv_dup, $g_tgt, $tp15b_map, $tp15b_has, $tp15b_fail ) {
-		if ( $tp15b_seen || false === stripos( $sql, 'delete' ) || false === strpos( $sql, $tp15b_map ) || false === strpos( $sql, '`id` = ' . $tp15b_hi . ' AND' ) || ! $tp15b_has( $sql, $lv_dup, $g_tgt ) ) { return $sql; }
+	$tp15b_fb = function ( $sql ) use ( &$tp15b_seen, $tp15b_has, $lv_fb, $tp15b_fail ) {
+		if ( $tp15b_seen || false === stripos( $sql, 'insert' ) || ! $tp15b_has( $sql, $lv_fb ) ) { return $sql; }
 		$tp15b_seen = 1;
 		return $tp15b_fail;
 	};
-	tutorpress_pmpro_lds_assert( false === $tp15b_run( $tp15b_del, $lv_dup ) && 1 === $tp15b_seen && $tp15b_hi > 0, '15b-del' );
+	tutorpress_pmpro_lds_assert( false === $tp15b_run( $tp15b_fb, $lv_fb ) && 1 === $tp15b_seen
+		&& '0' === (string) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$tp15b_map} WHERE level = %d", $lv_fb ) ),
+		'15b-fb' );
+	$wpdb->update( $tp15b_map, array( 'group' => (int) $g_oth ), array( 'level' => (int) $lv_ins ) );
 	$tp15b_seen = 0;
-	$tp15b_fin = function ( $sql ) use ( &$tp15b_seen, $tp15b_has, $lv_ins, $g_tgt, $tp15b_fail ) {
-		if ( $tp15b_seen > 1 || false === stripos( $sql, 'select' ) || ! $tp15b_has( $sql, $lv_ins, $g_tgt ) ) { return $sql; }
+	$tp15b_del = function ( $sql ) use ( &$tp15b_seen, $tp15b_has, $lv_ins, $tp15b_fail ) {
+		if ( $tp15b_seen || false === stripos( $sql, 'delete' ) || ! $tp15b_has( $sql, $lv_ins ) ) { return $sql; }
+		$tp15b_seen = 1;
+		return $tp15b_fail;
+	};
+	tutorpress_pmpro_lds_assert( false === $tp15b_run( $tp15b_del, $lv_ins ) && 1 === $tp15b_seen
+		&& array( (int) $g_oth, (int) $g_tgt ) === array_map( 'intval', $wpdb->get_col( $wpdb->prepare(
+			"SELECT `group` FROM {$tp15b_map} WHERE level = %d ORDER BY id ASC", $lv_ins ) ) )
+		&& true === $inv( 'add_level_to_course_group', $p15, $lv_ins, 'courses', null )
+		&& array( (int) $g_tgt ) === array_map( 'intval', $wpdb->get_col( $wpdb->prepare(
+			"SELECT `group` FROM {$tp15b_map} WHERE level = %d", $lv_ins ) ) ),
+		'15b-del' );
+	$tp15b_seen = 0;
+	$tp15b_fin = function ( $sql ) use ( &$tp15b_seen, $tp15b_has, $lv_fb, $tp15b_fail ) {
+		if ( $tp15b_seen > 1 || false === stripos( $sql, 'select' ) || ! $tp15b_has( $sql, $lv_fb ) ) { return $sql; }
 		++$tp15b_seen;
 		return 1 === $tp15b_seen ? $sql : $tp15b_fail;
 	};
-	tutorpress_pmpro_lds_assert( false === $tp15b_run( $tp15b_fin, $lv_ins ) && 2 === $tp15b_seen, '15b-fin' );
+	$tp15b_out = $tp15b_run( $tp15b_fin, $lv_fb );
+	$tp15b_sql = $wpdb->prepare( "SELECT id FROM {$tp15b_map} WHERE level = %d", $lv_fb );
+	$tp15b_row = $wpdb->get_col( $tp15b_sql );
+	tutorpress_pmpro_lds_assert( false === $tp15b_out && 2 === $tp15b_seen && 1 === count( $tp15b_row )
+		&& true === $inv( 'add_level_to_course_group', $p15, $lv_fb, 'courses', null )
+		&& $tp15b_row === $wpdb->get_col( $tp15b_sql ), '15b-fin' );
 	tutorpress_pmpro_lds_pass( '15B-seams' );
 	$tp15b_ids = function ( $level, $group ) use ( $wpdb, $tp15b_map ) {
 		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$tp15b_map} WHERE level = %d AND `group` = %d ORDER BY id ASC", $level, $group ) ) );
 	};
-	tutorpress_pmpro_lds_assert( array( (int) $oid ) === $tp15b_ids( $lv_dup, $g_oth ) && array( (int) $xid ) === $tp15b_ids( $lv_oth, $g_tgt ), '15b-unrelated' );
-	tutorpress_pmpro_lds_assert( array() === $tp15b_ids( $lv_fb, $g_tgt ) && array( (int) $lo, (int) $tp15b_hi ) === $tp15b_ids( $lv_dup, $g_tgt ) && 1 === count( $tp15b_ids( $lv_ins, $g_tgt ) ), '15b-no-success' );
-	$wpdb->last_error = '';
-	$wpdb->last_error = '';
-	delete_pmpro_membership_level_meta( $lv_oth, 'tutorpress_bundle_id' );
-	delete_pmpro_membership_level_meta( $lv_oth, 'tutorpress_managed' );
-	$tp15b_inner_seen = 0; $tp15b_outer_seen = 0; $tp15b_inner_obs = array(); $tp15b_outer_obs = array(); $tp15b_inner = null; $tp15b_zero = false;
-	$tp15b_make_cap = function ( &$seen, &$obs ) use ( $tp15b_has, $lv_dup, $g_tgt, $wpdb ) {
-		$fn = function ( $sql ) use ( &$fn, &$seen, &$obs, $tp15b_has, $lv_dup, $g_tgt, $wpdb ) {
-			if ( false === stripos( $sql, 'select' ) || ! $tp15b_has( $sql, $lv_dup, $g_tgt ) ) { return $sql; }
-			++$seen;
-			remove_filter( 'query', $fn );
-			$obs = array_map( 'intval', (array) $wpdb->get_col( $sql ) );
-			add_filter( 'query', $fn );
-			return $sql;
-		};
-		return $fn;
-	};
-	$tp15b_inner_cap = $tp15b_make_cap( $tp15b_inner_seen, $tp15b_inner_obs );
-	$tp15b_outer_cap = $tp15b_make_cap( $tp15b_outer_seen, $tp15b_outer_obs );
-	$tp15b_overlap = function ( $sql ) use ( &$tp15b_overlap, &$tp15b_outer_cap, &$tp15b_inner_cap, &$tp15b_inner, &$tp15b_zero, $inv, $p15, $lv_dup, $g_tgt, $tp15b_hi, $tp15b_has, $tp15b_map, $wpdb ) {
-		if ( false === stripos( $sql, 'delete' ) || false === strpos( $sql, '`id` = ' . $tp15b_hi . ' AND' ) || ! $tp15b_has( $sql, $lv_dup, $g_tgt ) ) { return $sql; }
-		remove_filter( 'query', $tp15b_overlap );
-		remove_filter( 'query', $tp15b_outer_cap );
-		$GLOBALS['tutorpress_pmpro_lds_reg']['hooks'][] = array( 'query', $tp15b_inner_cap );
-		add_filter( 'query', $tp15b_inner_cap );
-		$wpdb->last_error = '';
-		$tp15b_inner = $inv( 'add_level_to_course_group', $p15, $lv_dup, 'courses', null );
-		remove_filter( 'query', $tp15b_inner_cap );
-		$tp15b_zero = ( '' === $wpdb->last_error && '0' === (string) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$tp15b_map} WHERE id = %d", $tp15b_hi ) ) );
-		$wpdb->last_error = '';
-		add_filter( 'query', $tp15b_outer_cap );
-		add_filter( 'query', $tp15b_overlap );
-		return $sql;
-	};
-	foreach ( array( $tp15b_outer_cap, $tp15b_overlap ) as $tp15b_fn ) { $GLOBALS['tutorpress_pmpro_lds_reg']['hooks'][] = array( 'query', $tp15b_fn ); add_filter( 'query', $tp15b_fn ); }
-	$wpdb->last_error = '';
-	$tp15b_outer = $inv( 'add_level_to_course_group', $p15, $lv_dup, 'courses', null );
-	remove_filter( 'query', $tp15b_outer_cap );
-	remove_filter( 'query', $tp15b_overlap );
-	$wpdb->last_error = '';
-	tutorpress_pmpro_lds_assert( true === $tp15b_inner && true === $tp15b_outer && true === $tp15b_zero && 2 === $tp15b_inner_seen && 2 === $tp15b_outer_seen && array( (int) $lo ) === $tp15b_inner_obs && array( (int) $lo ) === $tp15b_outer_obs, '15b-observed' );
-	tutorpress_pmpro_lds_pass( '15B-completion' );
+	tutorpress_pmpro_lds_assert( array( (int) $xid ) === $tp15b_ids( $lv_oth, $g_tgt ), '15b-unrelated' );
 	$c15n = $lid + 49; $c15v = $lid + 50; $c15s = $lid + 51; $lv15s = $lid + 52;
 	foreach ( array( '15c-npost' => $c15n, '15c-vpost' => $c15v, '15c-spost' => $c15s ) as $tp15c_mark => $c15 ) {
 		$tp15c_id = (int) wp_insert_post( array( 'import_id' => $c15, 'post_type' => 'courses', 'post_status' => 'publish', 'post_title' => 'tp15c-' . $c15 ) );

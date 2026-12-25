@@ -563,7 +563,6 @@ class PMPro_Level_Deletion_Coordinator {
 			|| $g2 !== $gid
 			|| true !== PMPro_Level_Cleanup::prune_verified_target_duplicates( $level_id )
 			|| true !== PMPro_Level_Cleanup::delete_level_relationships( $level_id )
-			|| true !== PMPro_Level_Cleanup::delete_owned_empty_group( $object_id )
 		) {
 			return self::fail_delete( $level_id, $posts, 'missing' === $pre ? 'conflict' : ( 'allowed' !== $pre ? $pre : 'cleanup_failed' ) );
 		}

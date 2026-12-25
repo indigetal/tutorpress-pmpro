@@ -25,7 +25,12 @@ try {
 	tutorpress_pmpro_lds_assert( 'ok' === $c::control_transaction( 'begin' ) && true === $c::session_in_transaction() && 'ok' === $c::control_transaction( 'savepoint' ) && 'ok' === $c::control_transaction( 'rollback' ) && false === $c::session_in_transaction(), 'txn-begin' );
 	$c::arm_shutdown_guard( $e, array( $a ) ); $c::disarm_shutdown_guard(); $c::run_shutdown_guard(); $c::arm_shutdown_guard( $e, array( $a ) ); tutorpress_pmpro_lds_assert( 'ok' === $c::control_transaction( 'begin' ), 'sd-b' ); $c::run_shutdown_guard(); tutorpress_pmpro_lds_assert( false === $c::session_in_transaction(), 'shutdown' );
 	require_once dirname( __DIR__, 2 ) . '/includes/utilities/class-pmpro-level-cleanup.php';
-	$has = false; foreach ( (array) ( isset( $GLOBALS['wp_filter']['pmpro_delete_membership_level'] ) ? ( $GLOBALS['wp_filter']['pmpro_delete_membership_level']->callbacks[10] ?? array() ) : array() ) as $cb ) { $has = $has || ( is_array( $cb['function'] ) && 'cleanup_deleted_pmpro_level_meta' === ( $cb['function'][1] ?? '' ) ); } tutorpress_pmpro_lds_assert( $has, 'has-init-listener' ); tutorpress_pmpro_lds_assert( false !== strpos( file_get_contents( dirname( __DIR__, 2 ) . '/includes/init.php' ), 'if ( $skip ) { return; }' ), 'shut-skip' );
+	$has = false; $cbs = $GLOBALS['wp_filter']['pmpro_delete_membership_level']->callbacks[10] ?? array();
+	foreach ( (array) $cbs as $cb ) {
+		$has = $has || ( is_array( $cb['function'] )
+			&& 'cleanup_deleted_pmpro_level_meta' === ( $cb['function'][1] ?? '' ) );
+	}
+	tutorpress_pmpro_lds_assert( $has, 'has-init-listener' );
 	$hn = 0; $hf = function() use ( &$hn ) { $hn++; }; add_action( 'pmpro_delete_membership_level', $hf ); add_action( 'tutorpress_pmpro_membership_level_deleted', $hf ); tutorpress_pmpro_lds_assert( 'missing' === $c::delete_level( $lid, $a, 'courses' ) && 0 === $hn, 'skip-no-hook' ); remove_action( 'pmpro_delete_membership_level', $hf ); remove_action( 'tutorpress_pmpro_membership_level_deleted', $hf );
 	tutorpress_pmpro_lds_assert( $a === (int) wp_insert_post( array( 'import_id' => $a, 'post_type' => 'courses', 'post_status' => 'publish', 'post_title' => 'tp9a-' . $a ) ), 'post9a' ); $GLOBALS['tutorpress_pmpro_lds_reg']['posts'][] = $a; update_post_meta( $a, '_tutorpress_pmpro_levels', array( $e ) ); if ( true === $c::session_in_transaction() ) { $wpdb->query( 'COMMIT' ); }
 	$hn = 0; $hf = function() use ( &$hn ) { $hn++; };
