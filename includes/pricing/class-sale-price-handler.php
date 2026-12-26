@@ -99,6 +99,20 @@ class Sale_Price_Handler {
 			);
 		}
 
+		// A level that only a bundle owns and that bills once sells at initial_payment. Its course total is only the strikethrough.
+		$bundle_id = (int) get_pmpro_membership_level_meta( $level_id, 'tutorpress_bundle_id', true );
+		$course_id = (int) get_pmpro_membership_level_meta( $level_id, 'tutorpress_course_id', true );
+		if ( $bundle_id > 0 && $course_id <= 0 && 0.0 === (float) $level->billing_amount && 0 === (int) $level->cycle_number ) {
+			$price        = floatval( $level->initial_payment );
+			$course_total = floatval( get_pmpro_membership_level_meta( $level_id, 'tutorpress_regular_price', true ) );
+			$on_sale      = $price > 0 && $course_total > $price;
+			return array(
+				'price'         => $price,
+				'regular_price' => $on_sale ? $course_total : null,
+				'on_sale'       => $on_sale,
+			);
+		}
+
 		// Get sale meta (stored by REST controller and reconciliation logic)
 		$sale_price = get_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price', true );
 		$regular_price_meta = get_pmpro_membership_level_meta( $level_id, 'tutorpress_regular_price', true );

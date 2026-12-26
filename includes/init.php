@@ -1384,16 +1384,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$level_id     = (int) $level_id;
 		$bundle_price = floatval( $bundle_price );
 
-		// The meta below is written even when the price isn't confirmed: skipping it could leave an old sale price in use.
+		// The meta below is written even when the price isn't confirmed: skipping it could leave an old course total in use.
 		PMPro_Level_Writer::update( $level_id, array( 'initial_payment' => $bundle_price ) );
 
 		$total_value = $this->calculate_bundle_regular_price( $bundle_id );
 
 		if ( function_exists( 'update_pmpro_membership_level_meta' ) ) {
-			update_pmpro_membership_level_meta( $level_id, 'tutorpress_bundle_price', $bundle_price );
-			update_pmpro_membership_level_meta( $level_id, 'tutorpress_bundle_total_value', $total_value );
 			update_pmpro_membership_level_meta( $level_id, 'tutorpress_regular_price', $total_value );
-			update_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price', $bundle_price );
+			// The level sells at initial_payment, so older copies of its price and course total are removed.
+			foreach ( array( 'tutorpress_bundle_price', 'tutorpress_bundle_total_value', 'tutorpress_sale_price' ) as $key ) {
+				delete_pmpro_membership_level_meta( $level_id, $key );
+			}
 		}
 
 		// A course total isn't a price the instructor entered, so it is never stored as the bundle's sale price.
@@ -1585,7 +1586,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 *
 	 * Distinct from void `set_bundle_pricing_meta()`: this returns false when PMPro
 	 * meta APIs are missing or the level price isn't confirmed. Writes checkout amount
-	 * and strikethrough totals. Does not write post meta `tutor_course_sale_price`.
+	 * and course total, and deletes older price copies. Does not write post meta `tutor_course_sale_price`.
 	 *
 	 * @param int   $oid   Bundle post ID.
 	 * @param int   $lid   PMPro level ID.
@@ -1596,7 +1597,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$oid = (int) $oid; $lid = (int) $lid; $price = floatval( $price ); if ( $oid <= 0 || $lid <= 0 || ! function_exists( 'update_pmpro_membership_level_meta' ) ) { return false; }
 		if ( ! PMPro_Level_Writer::update( $lid, array( 'initial_payment' => $price ) ) ) { return false; }
 		$total = $this->calculate_bundle_regular_price( $oid );
-		update_pmpro_membership_level_meta( $lid, 'tutorpress_bundle_price', $price ); update_pmpro_membership_level_meta( $lid, 'tutorpress_bundle_total_value', $total ); update_pmpro_membership_level_meta( $lid, 'tutorpress_regular_price', $total ); update_pmpro_membership_level_meta( $lid, 'tutorpress_sale_price', $price );
+		update_pmpro_membership_level_meta( $lid, 'tutorpress_regular_price', $total );
+		foreach ( array( 'tutorpress_bundle_price', 'tutorpress_bundle_total_value', 'tutorpress_sale_price' ) as $key ) {
+			delete_pmpro_membership_level_meta( $lid, $key );
+		}
 		return true;
 	}
 

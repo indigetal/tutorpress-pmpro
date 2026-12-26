@@ -109,18 +109,24 @@ class TutorPress_PMPro_Mapper {
         $cycle_number = isset( $l['cycle_number'] ) ? intval( $l['cycle_number'] ) : 0;
         $payment_type = ( $billing_amount <= 0 && $cycle_number === 0 ) ? 'one_time' : 'recurring';
 
-        // enrollment_fee is initial_payment, except on a one-time bundle level, where it is the course total
+        // enrollment_fee is initial_payment, except on a one-time bundle level with a higher course total
         $enrollment_fee = isset( $l['initial_payment'] ) ? floatval( $l['initial_payment'] ) : 0.0;
-
-        if ( ! empty( $meta_regular_price ) && $this->is_one_time_bundle_level( (int) ( $l['id'] ?? 0 ) ) ) {
-            $enrollment_fee = floatval( $meta_regular_price );
-        }
 
         $sale_price = ( $meta_sale !== '' && $meta_sale !== null && $meta_sale !== false ) ? $meta_sale : null;
         if ( is_scalar( $meta_tutorpress_sale ) && '' !== $meta_tutorpress_sale && null !== $meta_tutorpress_sale && false !== $meta_tutorpress_sale ) {
             $checkout_sale_amount = floatval( $meta_tutorpress_sale );
             if ( $checkout_sale_amount > 0 && $checkout_sale_amount < $enrollment_fee ) {
                 $sale_price = $meta_tutorpress_sale;
+            }
+        }
+
+        // A one-time bundle level sells at initial_payment, as in Sale_Price_Handler. Any stored sale is ignored.
+        if ( function_exists( 'get_pmpro_membership_level_meta' ) && $this->is_one_time_bundle_level( (int) ( $l['id'] ?? 0 ) ) ) {
+            $course_total = floatval( $meta_regular_price );
+            $sale_price   = null;
+            if ( $enrollment_fee > 0 && $course_total > $enrollment_fee ) {
+                $sale_price     = (string) $enrollment_fee;
+                $enrollment_fee = $course_total;
             }
         }
 

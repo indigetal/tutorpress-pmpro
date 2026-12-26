@@ -127,6 +127,62 @@ try {
 	$ids = array( 'id' => $plan, 'course_id' => $course );
 	$got = $values( $make( 'duplicate_subscription_plan', "{$token} Plan (Copy)", $ids ) );
 	tutorpress_pmpro_lds_assert( $source === $got, 'dup-price ' . wp_json_encode( $got ) );
+	$before = $claim(); $new = fn( $i ) => array_values( array_diff( $claim()[ $i ], $before[ $i ] ) );
+	$post = array( 'post_type' => 'course-bundle', 'post_status' => 'publish', 'post_title' => $token );
+	$bundle = wp_insert_post( $post );
+	$wpdb->insert( $lv, array( 'name' => $token, 'description' => '', 'confirmation' => '', 'allow_signups' => 1 ) );
+	$sold = (int) $wpdb->insert_id; tpwp4_commit(); $got = array( $new( 0 ), $new( 1 ), $new( 2 ) );
+	tutorpress_pmpro_lds_assert( array( array( $bundle ), array( $sold ), array() ) === $got, 'bundle rows' );
+	update_pmpro_membership_level_meta( $sold, 'tutorpress_bundle_id', $bundle );
+	update_post_meta( $bundle, '_tutorpress_pmpro_levels', array( $sold ) );
+	update_post_meta( $bundle, '_tutor_course_price_type', 'paid' );
+	update_post_meta( $bundle, 'bundle-course-ids', (string) $course );
+	// Reconcile prices the level only when it is in the bundle's own group.
+	$made = \TUTORPRESS_PMPRO\Init::add_level_to_course_group( $bundle, $sold, 'course-bundle' ); tpwp4_commit();
+	$gid = (int) get_post_meta( $bundle, '_tutorpress_pmpro_group_id', true );
+	$maps = $read( "SELECT CONCAT( `group`, ':', id > %d ) FROM {$lg} WHERE level = %d", $map_mark, $sold );
+	$kind = \TUTORPRESS_PMPRO\PMPro_Level_Deletion_Guard::classify_relationship( $sold, $bundle, 'course-bundle' );
+	$ok = true === $made && array( $gid ) === $new( 2 ) && array( "{$gid}:1" ) === $maps && 'allowed' === $kind;
+	tutorpress_pmpro_lds_assert( $ok, 'bundle group ' . $kind );
+	$ask = new WP_REST_Request( 'GET', '/' ); $ask->set_param( 'bundle_id', $bundle );
+	$offer = function ( $id ) use ( $ctl, $ask ) {
+		$plans = array_column( $ctl->get_bundle_subscriptions( $ask )->get_data()['data']['plans'], null, 'id' );
+		tutorpress_pmpro_lds_assert( isset( $plans[ $id ] ), 'bundle GET level ' . $id );
+		return array( 'fee' => $plans[ $id ]['enrollment_fee'], 'sale_price' => $plans[ $id ]['sale_price'] );
+	};
+	$prices = fn() => array_diff_key( $values( $sold ), array( 'fee' => 0, 'sale' => 0 ) ) + $offer( $sold );
+	$retired = array( 'tutorpress_bundle_price', 'tutorpress_bundle_total_value', 'tutorpress_sale_price' );
+	$copies = fn() => array_merge( ...array_map( fn( $key ) => $rows( $key, $sold ), $retired ) );
+	$got = $left = array();
+	foreach ( array( 'one_time' => 12.0, 'both' => 14.0 ) as $option => $price ) {
+		// The save must replace the first two and delete the retired copies.
+		\TUTORPRESS_PMPRO\PMPro_Level_Writer::update( $sold, array( 'initial_payment' => 1.0 ) );
+		update_pmpro_membership_level_meta( $sold, 'tutorpress_regular_price', '99' );
+		foreach ( $retired as $key ) { update_pmpro_membership_level_meta( $sold, $key, '5' ); }
+		$seed = $values( $sold );
+		$ok = array( 1.0, array( '99' ), array( '5', '5', '5' ) ) === array( $seed['stored'], $seed['copy'], $copies() );
+		tutorpress_pmpro_lds_assert( $ok, 'bundle-price seed ' . $option );
+		update_post_meta( $bundle, 'tutor_course_selling_option', $option );
+		update_post_meta( $bundle, 'tutor_course_price', $price );
+		$init->reconcile_bundle_levels( $bundle ); tpwp4_commit(); $got[] = $prices(); $left[ $option ] = $copies();
+	}
+	$ok = array( 'one_time' => array(), 'both' => array() ) === $left;
+	tutorpress_pmpro_lds_assert( $ok, 'bundle-price copies ' . wp_json_encode( $left ) );
+	foreach ( array( 10.0, 40.0 ) as $price ) {
+		\TUTORPRESS_PMPRO\PMPro_Level_Writer::update( $sold, array( 'initial_payment' => $price ) ); $got[] = $prices();
+	}
+	$row = fn( $paid, $regular, $fee, $sale ) => array( 'copy' => array( '30' ), 'stored' => $paid, 'checkout' => $paid,
+		'active' => array( $paid, $regular, null !== $regular ), 'fee' => $fee, 'sale_price' => $sale );
+	$want = array( $row( 12.0, 30.0, 30.0, '12' ), $row( 14.0, 30.0, 30.0, '14' ),
+		$row( 10.0, 30.0, 30.0, '10' ), $row( 40.0, null, 40.0, null ) );
+	tutorpress_pmpro_lds_assert( $want === $got, 'bundle-price ' . wp_json_encode( $got ) );
+	$recur = $make( 'create_subscription_plan', "{$token} Bundle plan", array( 'plan_name' => "{$token} Bundle plan",
+		'object_id' => $bundle, 'enrollment_fee' => 99, 'sale_price' => 50, 'recurring_price' => 5,
+		'recurring_value' => 1, 'recurring_interval' => 'month' ) );
+	$got = array_diff_key( $values( $recur ), array( 'fee' => 0 ) ) + $offer( $recur );
+	$want = array( 'copy' => array(), 'sale' => array( '50' ), 'stored' => 99.0, 'checkout' => 50.0,
+		'active' => array( 50.0, 99.0, true ), 'fee' => 99.0, 'sale_price' => '50' );
+	tutorpress_pmpro_lds_assert( $want === $got, 'bundle-recur ' . wp_json_encode( $got ) );
 	tutorpress_pmpro_lds_assert( array() === $GLOBALS['tpwp4']['http'], 'no-http' );
 	tutorpress_pmpro_lds_pass( 'wp4-data' );
 } catch ( Throwable $ex ) {
