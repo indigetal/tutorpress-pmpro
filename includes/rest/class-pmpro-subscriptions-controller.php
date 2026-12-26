@@ -884,6 +884,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 
 		$this->copy_schedule_options( $plan_id, $new_id );
 
+		$mapper    = new \TutorPress_PMPro_Mapper();
 		$object_id = (int) ( $request->get_param( 'object_id' ) ?? $request->get_param( 'course_id' ) );
 		if ( $object_id ) {
 			$meta_key = '_tutorpress_pmpro_levels';
@@ -901,9 +902,12 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 						'sale_price_to',
 						'tutorpress_sale_price_from',
 						'tutorpress_sale_price_to',
-						'tutorpress_regular_price',
 						'tutorpress_sale_price',
 					);
+					// Only a one-time bundle level keeps its course total here. On any other level it is an old copy of the price.
+					if ( $mapper->is_one_time_bundle_level( $plan_id ) ) {
+						$copied_meta_keys[] = 'tutorpress_regular_price';
+					}
 					foreach ( $copied_meta_keys as $copied_meta_key ) {
 						$stored_values = get_pmpro_membership_level_meta( $plan_id, $copied_meta_key );
 						if ( ! is_array( $stored_values ) || array() === $stored_values ) {
@@ -926,7 +930,6 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 			}
 		}
 
-		$mapper = new \TutorPress_PMPro_Mapper();
 		$new_level = function_exists( 'pmpro_getLevel' ) ? pmpro_getLevel( $new_id ) : null;
 		$payload = $mapper->map_pmpro_to_ui( $new_level ?: (object) array_merge( array( 'id' => $new_id ), $data ) );
 

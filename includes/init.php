@@ -980,11 +980,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	/**
 	 * Get the regular price for a single course from its PMPro level.
 	 *
-	 * Under PMPro monetization, the authoritative regular price lives in
-	 * the PMPro level meta (tutorpress_regular_price), not in the Tutor
-	 * native tutor_course_price post meta which can be stale.
-	 *
-	 * Fallback chain: PMPro level meta → PMPro initial_payment → tutor_course_price post meta.
+	 * The first listed level's `initial_payment` is the regular price. The Tutor
+	 * native `tutor_course_price` post meta is used only when that isn't above 0.
 	 *
 	 * @since 1.0.0
 	 * @param int $course_id Course post ID.
@@ -996,11 +993,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$level_ids = get_post_meta( $course_id, '_tutorpress_pmpro_levels', true );
 		if ( is_array( $level_ids ) && ! empty( $level_ids ) ) {
 			$level_id = (int) $level_ids[0];
-
-			$regular_meta = get_pmpro_membership_level_meta( $level_id, 'tutorpress_regular_price', true );
-			if ( ! empty( $regular_meta ) && floatval( $regular_meta ) > 0 ) {
-				return floatval( $regular_meta );
-			}
 
 			if ( function_exists( 'pmpro_getLevel' ) ) {
 				$level = pmpro_getLevel( $level_id );
@@ -1017,8 +1009,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	/**
 	 * Calculate bundle regular price by summing regular prices of included courses.
 	 *
-	 * Uses get_course_pmpro_regular_price() to read from the authoritative
-	 * PMPro level meta rather than the potentially stale tutor_course_price post meta.
+	 * Uses get_course_pmpro_regular_price(), which reads each course's PMPro level
+	 * before the potentially stale tutor_course_price post meta.
 	 *
 	 * @since 1.0.0
 	 * @param int $bundle_id Bundle post ID.
@@ -1570,7 +1562,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	/**
 	 * Store checked one-time sale pricing on a course level.
 	 *
-	 * Writes `initial_payment` plus regular/sale levelmeta. Courses only: the
+	 * Writes `initial_payment` and the sale levelmeta, and deletes any old
+	 * `tutorpress_regular_price`, which readers would prefer. Courses only: the
 	 * caller dispatches on post type. Missing PMPro meta APIs or an unconfirmed level
 	 * price return false before any meta is written. Does not write reverse ownership.
 	 *
@@ -1582,7 +1575,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	private function set_one_time_sale_pricing( $oid, $lid, $price ) {
 		$oid = (int) $oid; $lid = (int) $lid; $price = floatval( $price ); if ( $oid <= 0 || $lid <= 0 || ! function_exists( 'update_pmpro_membership_level_meta' ) || ! function_exists( 'delete_pmpro_membership_level_meta' ) ) { return false; }
 		if ( ! PMPro_Level_Writer::update( $lid, array( 'initial_payment' => $price ) ) ) { return false; }
-		update_pmpro_membership_level_meta( $lid, 'tutorpress_regular_price', $price ); $sale = floatval( get_post_meta( $oid, 'tutor_course_sale_price', true ) );
+		delete_pmpro_membership_level_meta( $lid, 'tutorpress_regular_price' ); $sale = floatval( get_post_meta( $oid, 'tutor_course_sale_price', true ) );
 		if ( $sale > 0 && $sale < $price ) { update_pmpro_membership_level_meta( $lid, 'tutorpress_sale_price', $sale ); } else { delete_pmpro_membership_level_meta( $lid, 'tutorpress_sale_price' ); }
 		return true;
 	}
@@ -1682,12 +1675,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	/**
 	 * Handle sale price storage for one-time purchase levels (COURSES ONLY).
 	 * 
-	 * Implements PMPro sale price pattern:
-	 * 1. When sale active: level.initial_payment = sale_price, store regular_price in meta
-	 * 2. When no sale: level.initial_payment = regular_price, clear sale meta
-	 * 
-	 * This ensures PMPro charges the sale price while maintaining both prices for display.
-	 * 
+	 * `initial_payment` always holds the regular price. A valid sale goes in level meta, and
+	 * Sale_Price_Handler applies it at checkout and display.
+	 *
 	 * NOTE: Bundles do NOT use this method. Bundle one-time purchases have a single price
 	 * (the instructor-set bundle price) with no sale price functionality. Bundle pricing
 	 * is handled directly in handle_one_time_branch().
@@ -1695,7 +1685,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * Course pricing:
 	 * - regular_price: Instructor-set via tutor_course_price meta
 	 * - sale_price: Optional, instructor-set via tutor_course_sale_price meta
-	 * - Both prices stored in level meta for display (regular_price crossed out, sale_price primary)
 	 *
 	 * @since 1.5.0
 	 * @param int    $object_id     Course ID (bundles should not call this method)
@@ -1713,9 +1702,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 		// The meta below is written even when the price isn't confirmed: skipping it could leave an ended sale in use.
 		PMPro_Level_Writer::update( $level_id, array( 'initial_payment' => $regular_price ) );
 
-		// Store regular price in meta (for display and runtime filters to reference)
-		// For courses: regular_price is instructor-set
-		update_pmpro_membership_level_meta( $level_id, 'tutorpress_regular_price', $regular_price );
+		// Readers prefer a stored copy of the regular price over initial_payment, so an old one is removed.
+		delete_pmpro_membership_level_meta( $level_id, 'tutorpress_regular_price' );
 
 		// Read sale price from post meta
 		$sale_price = get_post_meta( $object_id, 'tutor_course_sale_price', true );
@@ -1745,10 +1733,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			}
 		}
 		
-		// Note: Sale_Price_Handler::get_active_price_for_level() reads this meta at checkout and display.
-		// Both regular_price and sale_price are stored in level meta for display:
-		// - Regular price: displayed crossed out (<del>$299</del>)
-		// - Sale price: displayed as primary ($199)
+		// Sale_Price_Handler::get_active_price_for_level() reads initial_payment and this meta at checkout and display.
 	}
 
 	/**
@@ -1778,8 +1763,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 		// The meta below is written even when the price isn't confirmed: skipping it could leave an ended sale in use.
 		PMPro_Level_Writer::update( $level_id, array( 'initial_payment' => $regular_initial_payment ) );
 
-		// Store regular price in meta (for display and runtime filters to reference)
-		update_pmpro_membership_level_meta( $level_id, 'tutorpress_regular_price', $regular_initial_payment );
+		// Readers prefer a stored copy of the regular price over initial_payment, so an old one is removed.
+		delete_pmpro_membership_level_meta( $level_id, 'tutorpress_regular_price' );
 
 		// Check if sale price was explicitly removed (0, null, or empty)
 		$sale_price_meta = get_pmpro_membership_level_meta( $level_id, 'sale_price', true );
@@ -1787,7 +1772,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 			// User removed sale price - clean up ALL sale meta
 			delete_pmpro_membership_level_meta( $level_id, 'sale_price' );
 			delete_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price' );
-			delete_pmpro_membership_level_meta( $level_id, 'tutorpress_regular_price' );
 			delete_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price_from' );
 			delete_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price_to' );
 			

@@ -1,0 +1,156 @@
+<?php
+/** WP4 level data: the prices a course level stores, and what the GET, checkout and course page read from it. */
+require_once __DIR__ . '/wp4-helpers.php';
+global $wpdb, $pmpro_pages; $failed = false; $claim = null; $token = 'tpwp4-' . bin2hex( random_bytes( 8 ) );
+$lv = $wpdb->pmpro_membership_levels; $lm = $wpdb->pmpro_membership_levelmeta;
+$gr = $wpdb->pmpro_groups; $lg = $wpdb->pmpro_membership_levels_groups;
+$read = function ( $sql, ...$a ) use ( $wpdb ) {
+	$wpdb->last_error = ''; $got = $wpdb->get_col( $a ? $wpdb->prepare( $sql, ...$a ) : $sql );
+	if ( '' !== (string) $wpdb->last_error || ! is_array( $got ) ) { throw new RuntimeException( 'read: ' . $sql ); }
+	return $got;
+};
+$one = fn( ...$a ) => (int) ( $read( ...$a )[0] ?? throw new RuntimeException( 'empty read: ' . $a[0] ) );
+try {
+	$post_mark = $one( "SELECT COALESCE( MAX( ID ), 0 ) FROM {$wpdb->posts}" );
+	$level_mark = $one( "SELECT COALESCE( MAX( id ), 0 ) FROM {$lv}" );
+	$group_mark = $one( "SELECT COALESCE( MAX( id ), 0 ) FROM {$gr}" );
+	$map_mark = $one( "SELECT COALESCE( MAX( id ), 0 ) FROM {$lg}" );
+	// Cleanup deletes by id, so nothing may already refer to an id above these marks.
+	$cols = $read( "SELECT CONCAT( COLUMN_NAME, ' ', TABLE_NAME ) FROM information_schema.COLUMNS
+		WHERE TABLE_SCHEMA = DATABASE() AND ( COLUMN_NAME IN ( 'post_id', 'post_parent', 'page_id', 'object_id',
+		'comment_post_ID', 'course_id', 'membership_id', 'pmpro_membership_level_id' ) OR ( TABLE_NAME LIKE '%pmpro%'
+		AND COLUMN_NAME IN ( 'level', 'level_id', 'membership_level_id' ) ) )" ); $hits = $cols ? 0 : 1;
+	foreach ( $cols as $c ) {
+		list( $col, $t ) = explode( ' ', $c, 2 ); $mark = preg_match( '/level|membership/', $col ) ? $level_mark : $post_mark;
+		$hits += $one( 'SELECT COUNT(*) FROM %i WHERE %i > %d', $t, $col, $mark );
+	}
+	foreach ( array( $wpdb->usermeta, $wpdb->postmeta, $lm ) as $t ) {
+		$hits += $one( "SELECT COUNT(*) FROM {$t} WHERE CAST( meta_value AS UNSIGNED ) > %d AND meta_key IN (
+			'_tutor_instructor_course_id', '_menu_item_object_id', '_tutor_enrolled_by_order_id',
+			'tutorpress_course_id', 'tutorpress_bundle_id' )", $post_mark );
+	}
+	$hits += $one( "SELECT COUNT(*) FROM {$lg} WHERE `group` > %d", $group_mark );
+	$hits += $one( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE meta_key = '_tutorpress_pmpro_group_id'
+		AND CAST( meta_value AS UNSIGNED ) > %d", $group_mark );
+	// A duplicate copies these per-level options from its source's id.
+	$hits += $one( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name REGEXP %s
+		AND CAST( SUBSTRING_INDEX( option_name, '_', -1 ) AS UNSIGNED ) > %d",
+		'^(pmpro_subscription_delay|pmprosed)_[0-9]+$', $level_mark );
+	$set = array_merge( array( 0 ), (array) $pmpro_pages, (array) get_option( 'sticky_posts' ) );
+	tutorpress_pmpro_lds_assert( 0 === $hits && max( array_map( 'intval', $set ) ) <= $post_mark, 'references' );
+	// Registers only rows that carry this run's token and have an id above the marks.
+	$own = fn( $sql, $mark ) => array_map( 'intval', $read( $sql, "%{$token}%", $mark ) );
+	$claim = fn() => array(
+		$GLOBALS['tpwp4']['posts'] = $own( "SELECT ID FROM {$wpdb->posts} WHERE post_title LIKE %s AND ID > %d", $post_mark ),
+		$GLOBALS['tpwp4']['levels'] = $own( "SELECT id FROM {$lv} WHERE name LIKE %s AND id > %d", $level_mark ),
+		$own( "SELECT id FROM {$gr} WHERE name LIKE %s AND id > %d", $group_mark ),
+	);
+	// PMPro may insert a level only while a name is expected, and each expected name allows one insert.
+	$expect = null;
+	add_action( 'pmpro_add_membership_level', function ( $new ) use ( &$expect ) {
+		$name = $expect; $expect = null;
+		tutorpress_pmpro_lds_assert( null !== $name && $name === $new->name, 'unexpected insert' );
+	} );
+	$course = wp_insert_post( array( 'post_type' => 'courses', 'post_status' => 'publish', 'post_title' => $token ) );
+	$wpdb->insert( $lv, array( 'name' => $token, 'description' => '', 'confirmation' => '', 'allow_signups' => 1 ) );
+	$level = (int) $wpdb->insert_id; tpwp4_commit();
+	tutorpress_pmpro_lds_assert( array( array( $course ), array( $level ), array() ) === $claim(), 'fixture' );
+	tpwp4_page( $level, $course ); update_pmpro_membership_level_meta( $level, 'tutorpress_course_id', $course );
+	update_post_meta( $course, '_tutorpress_pmpro_levels', array( $level ) );
+	update_post_meta( $course, '_tutor_course_price_type', 'paid' );
+	$window = array( '2000-01-01 00:00:00', '2100-01-01 00:00:00' );
+	update_pmpro_membership_level_meta( $level, 'tutorpress_sale_price_from', $window[0] );
+	update_pmpro_membership_level_meta( $level, 'tutorpress_sale_price_to', $window[1] );
+	require_once dirname( __DIR__, 2 ) . '/includes/rest/class-pmpro-subscriptions-controller.php';
+	$ctl = new TutorPress_PMPro_Subscriptions_Controller(); $get = new WP_REST_Request( 'GET', '/' );
+	$get->set_param( 'course_id', $course ); $engine = \TUTORPRESS_PMPRO\Service_Container::get( 'sale_price_handler' );
+	$init = ( new ReflectionClass( '\TUTORPRESS_PMPRO\Init' ) )->newInstanceWithoutConstructor();
+	$init->path = dirname( __DIR__, 2 ) . '/'; $sql = "SELECT meta_value FROM {$lm} WHERE pmpro_membership_level_id = %d";
+	$rows = fn( $key, $id = null ) => $read( $sql . ' AND meta_key = %s', $id ?? $level, $key );
+	$dates = fn() => array( ...$rows( 'tutorpress_sale_price_from' ), ...$rows( 'tutorpress_sale_price_to' ) );
+	$rounds = array( 'one_time' => array( 20.0, 8.0 ), 'both' => array( 30.0, 12.0 ) );
+	foreach ( $rounds as $option => list( $price, $sale ) ) {
+		update_post_meta( $course, 'tutor_course_selling_option', $option );
+		update_post_meta( $course, 'tutor_course_price', $price );
+		update_post_meta( $course, 'tutor_course_sale_price', $sale );
+		update_pmpro_membership_level_meta( $level, 'tutorpress_regular_price', '99' );
+		$got = array_map( fn( $key ) => get_post_meta( $course, $key, true ),
+			array( 'tutor_course_selling_option', '_tutor_course_price_type', '_tutorpress_pmpro_levels' ) );
+		$ok = array( $option, 'paid', array( $level ) ) === $got && $window === $dates();
+		tutorpress_pmpro_lds_assert( $ok && array( '99' ) === $rows( 'tutorpress_regular_price' ), 'before ' . $option );
+		$init->reconcile_course_levels( $course ); tpwp4_commit();
+		$plans = $ctl->get_course_subscriptions( $get )->get_data()['data']['plans'];
+		$active = $engine->get_active_price_for_level( $level );
+		// The filter changes the object it is given, and pmpro_getLevel returns PMPro's cached one.
+		$checkout = apply_filters( 'pmpro_checkout_level', clone pmpro_getLevel( $level ) );
+		$got = array(
+			'copy' => $rows( 'tutorpress_regular_price' ), 'level' => array( $level ) === array_column( $plans, 'id' ),
+			'stored' => (float) $read( "SELECT initial_payment FROM {$lv} WHERE id = %d", $level )[0],
+			'window' => $window === $dates(), 'fee' => (float) ( $plans[0]['enrollment_fee'] ?? 0 ),
+			'checkout' => (float) $checkout->initial_payment,
+			'active' => array( $active['price'], $active['regular_price'], $active['on_sale'] ),
+		);
+		$want = array( 'copy' => array(), 'level' => true, 'stored' => $price, 'window' => true, 'fee' => $price );
+		$want += array( 'checkout' => $sale, 'active' => array( $sale, $price, true ) );
+		tutorpress_pmpro_lds_assert( $want === $got, "course-price {$option} " . wp_json_encode( $got ) );
+	}
+	// Returns the new level's id only when it is the one level this call added to the claim.
+	$make = function ( $method, $name, $params ) use ( $ctl, $claim, &$expect ) {
+		$before = $claim()[1]; $expect = $name; $req = new WP_REST_Request( 'POST', '/' );
+		foreach ( $params as $key => $value ) { $req->set_param( $key, $value ); }
+		$res = $ctl->$method( $req ); tpwp4_commit();
+		if ( is_wp_error( $res ) ) { tutorpress_pmpro_lds_fail( "dup-price {$method} " . $res->get_error_code() ); }
+		$id = (int) ( $res->get_data()['data']['id'] ?? 0 ); $added = array_diff( $claim()[1], $before );
+		tutorpress_pmpro_lds_assert( array( $id ) === array_values( $added ), 'dup-price id' ); return $id;
+	};
+	$values = function ( $id ) use ( $rows, $read, $lv, $ctl, $get, $engine ) {
+		$plans = $ctl->get_course_subscriptions( $get )->get_data()['data']['plans'];
+		$active = $engine->get_active_price_for_level( $id );
+		return array(
+			'copy' => $rows( 'tutorpress_regular_price', $id ), 'sale' => $rows( 'tutorpress_sale_price', $id ),
+			'stored' => (float) $read( "SELECT initial_payment FROM {$lv} WHERE id = %d", $id )[0],
+			'fee' => (float) ( array_column( $plans, 'enrollment_fee', 'id' )[ $id ] ?? 0 ),
+			'checkout' => (float) apply_filters( 'pmpro_checkout_level', clone pmpro_getLevel( $id ) )->initial_payment,
+			'active' => array( $active['price'], $active['regular_price'], $active['on_sale'] ),
+		);
+	};
+	wp_set_current_user( 1 );
+	$plan = $make( 'create_subscription_plan', "{$token} Plan", array( 'plan_name' => "{$token} Plan",
+		'course_id' => $course, 'enrollment_fee' => 99, 'sale_price' => 50, 'recurring_price' => 5,
+		'recurring_value' => 1, 'recurring_interval' => 'month' ) );
+	\TUTORPRESS_PMPRO\PMPro_Level_Writer::update( $plan, array( 'initial_payment' => 20.0 ) );
+	$source = $values( $plan ); $want = array( 'copy' => array(), 'sale' => array( '50' ), 'stored' => 20.0 );
+	$want += array( 'fee' => 20.0, 'checkout' => 20.0, 'active' => array( 20.0, null, false ) );
+	tutorpress_pmpro_lds_assert( $want === $source, 'dup-price source ' . wp_json_encode( $source ) );
+	update_pmpro_membership_level_meta( $plan, 'tutorpress_regular_price', '99' );
+	tutorpress_pmpro_lds_assert( array( '99' ) === $rows( 'tutorpress_regular_price', $plan ), 'dup-price seed' );
+	$ids = array( 'id' => $plan, 'course_id' => $course );
+	$got = $values( $make( 'duplicate_subscription_plan', "{$token} Plan (Copy)", $ids ) );
+	tutorpress_pmpro_lds_assert( $source === $got, 'dup-price ' . wp_json_encode( $got ) );
+	tutorpress_pmpro_lds_assert( array() === $GLOBALS['tpwp4']['http'], 'no-http' );
+	tutorpress_pmpro_lds_pass( 'wp4-data' );
+} catch ( Throwable $ex ) {
+	fwrite( STDERR, $ex->getMessage() . ' ' . $ex->getFile() . ':' . $ex->getLine() . "\n" ); $failed = true;
+} finally {
+	try {
+		list( $posts, $levels, $groups ) = $claim ? $claim() : array( array(), array(), array() ); tpwp4_commit();
+		foreach ( $levels as $lid ) {
+			foreach ( $posts as $pid ) { $GLOBALS['tpwp4']['pages'][] = array( $lid, $pid ); }
+		}
+		foreach ( $groups as $gid ) {
+			// PMPro deletes a group when it can't read its levels, so the count comes first. One failure doesn't stop the rest.
+			try {
+				foreach ( $levels as $lid ) {
+					$sql = $wpdb->prepare( "DELETE FROM {$lg} WHERE level = %d AND `group` = %d AND id > %d", $lid, $gid, $map_mark );
+					if ( false === $wpdb->query( $sql ) ) { throw new RuntimeException( "group {$gid} mapping not deleted" ); }
+				}
+				$left = $one( "SELECT COUNT(*) FROM {$lg} WHERE `group` = %d", $gid );
+				$gone = 0 === $left && pmpro_delete_level_group( $gid );
+				if ( ! $gone ) { throw new RuntimeException( "group {$gid} kept, levels left: {$left}" ); }
+			} catch ( Throwable $ex ) { fwrite( STDERR, 'cleanup: ' . $ex->getMessage() . "\n" ); $failed = true; }
+		}
+	}
+	catch ( Throwable $ex ) { fwrite( STDERR, 'cleanup: ' . $ex->getMessage() . "\n" ); $failed = true; }
+	tpwp4_cleanup();
+}
+if ( $failed ) { exit( 1 ); }

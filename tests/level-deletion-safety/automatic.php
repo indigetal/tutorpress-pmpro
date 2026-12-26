@@ -555,12 +555,42 @@ try {
 	$i->reconcile_course_levels( $c15n );
 	if ( '1' === (string) $wpdb->get_var( 'SELECT @@session.in_transaction' ) ) { $wpdb->query( 'COMMIT' ); }
 	$ns15 = (int) ( array_map( 'intval', (array) get_post_meta( $c15n, '_tutorpress_pmpro_levels', true ) )[0] ?? 0 );
-	$gn15 = (int) get_post_meta( $c15n, '_tutorpress_pmpro_group_id', true ); tutorpress_pmpro_lds_assert( $ns15 > 0 && 9.0 === $tp15c_pay( $ns15 ) && 9.0 === (float) get_pmpro_membership_level_meta( $ns15, 'tutorpress_regular_price', true ) && 0 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levelmeta} WHERE pmpro_membership_level_id = %d AND meta_key = %s", $ns15, 'tutorpress_sale_price' ) ) && array( (string) $c15n ) === $tp15c_pages( $ns15 ) && $gn15 > 0 && 1 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levels_groups} WHERE `group` = %d AND level = %d", $gn15, $ns15 ) ) && 1 === $tp15c_map( $ns15 ), '15c-nosale' );
+	$gn15 = (int) get_post_meta( $c15n, '_tutorpress_pmpro_group_id', true );
+	tutorpress_pmpro_lds_assert(
+		$ns15 > 0
+		&& 9.0 === $tp15c_pay( $ns15 )
+		&& 0 === (int) $wpdb->get_var( $wpdb->prepare(
+			"SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levelmeta} "
+			. "WHERE pmpro_membership_level_id = %d AND meta_key = %s",
+			$ns15, 'tutorpress_sale_price'
+		) )
+		&& array( (string) $c15n ) === $tp15c_pages( $ns15 )
+		&& $gn15 > 0
+		&& 1 === (int) $wpdb->get_var( $wpdb->prepare(
+			"SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levels_groups} WHERE `group` = %d AND level = %d",
+			$gn15, $ns15
+		) )
+		&& 1 === $tp15c_map( $ns15 ),
+		'15c-nosale'
+	);
 	update_post_meta( $c15v, 'tutor_course_selling_option', 'one_time' ); update_post_meta( $c15v, 'tutor_course_price', 9 ); update_post_meta( $c15v, 'tutor_course_sale_price', 4 ); delete_post_meta( $c15v, '_tutorpress_pmpro_levels' );
 	$i->reconcile_course_levels( $c15v );
 	if ( '1' === (string) $wpdb->get_var( 'SELECT @@session.in_transaction' ) ) { $wpdb->query( 'COMMIT' ); }
 	$vs15 = (int) ( array_map( 'intval', (array) get_post_meta( $c15v, '_tutorpress_pmpro_levels', true ) )[0] ?? 0 );
-	$gv15 = (int) get_post_meta( $c15v, '_tutorpress_pmpro_group_id', true ); tutorpress_pmpro_lds_assert( $vs15 > 0 && 9.0 === $tp15c_pay( $vs15 ) && 9.0 === (float) get_pmpro_membership_level_meta( $vs15, 'tutorpress_regular_price', true ) && 4.0 === (float) get_pmpro_membership_level_meta( $vs15, 'tutorpress_sale_price', true ) && array( (string) $c15v ) === $tp15c_pages( $vs15 ) && $gv15 > 0 && 1 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levels_groups} WHERE `group` = %d AND level = %d", $gv15, $vs15 ) ) && 1 === $tp15c_map( $vs15 ), '15c-sale' );
+	$gv15 = (int) get_post_meta( $c15v, '_tutorpress_pmpro_group_id', true );
+	tutorpress_pmpro_lds_assert(
+		$vs15 > 0
+		&& 9.0 === $tp15c_pay( $vs15 )
+		&& 4.0 === (float) get_pmpro_membership_level_meta( $vs15, 'tutorpress_sale_price', true )
+		&& array( (string) $c15v ) === $tp15c_pages( $vs15 )
+		&& $gv15 > 0
+		&& 1 === (int) $wpdb->get_var( $wpdb->prepare(
+			"SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levels_groups} WHERE `group` = %d AND level = %d",
+			$gv15, $vs15
+		) )
+		&& 1 === $tp15c_map( $vs15 ),
+		'15c-sale'
+	);
 	$wpdb->insert( $wpdb->pmpro_membership_levels, array( 'id' => $lv15s, 'name' => 'tp15c-' . $lv15s, 'description' => '', 'confirmation' => '', 'initial_payment' => 3, 'billing_amount' => 0, 'cycle_number' => 0, 'cycle_period' => '', 'billing_limit' => 0, 'trial_amount' => 0, 'trial_limit' => 0, 'allow_signups' => 1 ) );
 	$wpdb->insert( $wpdb->pmpro_memberships_pages, array( 'membership_id' => $lv15s, 'page_id' => $c15s ) );
 	$wpdb->insert( $lm, array( 'pmpro_membership_level_id' => $lv15s, 'meta_key' => 'tutorpress_managed', 'meta_value' => '1' ) );
@@ -570,7 +600,15 @@ try {
 	update_post_meta( $c15s, 'tutor_course_selling_option', 'one_time' ); update_post_meta( $c15s, 'tutor_course_price', 9 ); update_post_meta( $c15s, 'tutor_course_sale_price', 4 ); update_post_meta( $c15s, '_tutorpress_pmpro_levels', array( $lv15s ) );
 	if ( '1' === (string) $wpdb->get_var( 'SELECT @@session.in_transaction' ) ) { $wpdb->query( 'COMMIT' ); }
 	$i->reconcile_course_levels( $c15s );
-	tutorpress_pmpro_lds_assert( array( $lv15s ) === array_map( 'intval', (array) get_post_meta( $c15s, '_tutorpress_pmpro_levels', true ) ) && 9.0 === $tp15c_pay( $lv15s ) && 9.0 === (float) get_pmpro_membership_level_meta( $lv15s, 'tutorpress_regular_price', true ) && 4.0 === (float) get_pmpro_membership_level_meta( $lv15s, 'tutorpress_sale_price', true ) && array( (string) $c15s ) === $tp15c_pages( $lv15s ) && '' === (string) get_post_meta( $c15s, '_tutorpress_pmpro_group_id', true ) && 0 === $tp15c_map( $lv15s ), '15c-survivor' );
+	tutorpress_pmpro_lds_assert(
+		array( $lv15s ) === array_map( 'intval', (array) get_post_meta( $c15s, '_tutorpress_pmpro_levels', true ) )
+		&& 9.0 === $tp15c_pay( $lv15s )
+		&& 4.0 === (float) get_pmpro_membership_level_meta( $lv15s, 'tutorpress_sale_price', true )
+		&& array( (string) $c15s ) === $tp15c_pages( $lv15s )
+		&& '' === (string) get_post_meta( $c15s, '_tutorpress_pmpro_group_id', true )
+		&& 0 === $tp15c_map( $lv15s ),
+		'15c-survivor'
+	);
 	require_once dirname( __DIR__, 2 ) . '/includes/rest/class-pmpro-subscriptions-controller.php';
 	$tp15c_ctl = new TutorPress_PMPro_Subscriptions_Controller();
 	$tp15c_plans = function ( $course ) use ( $tp15c_ctl ) {

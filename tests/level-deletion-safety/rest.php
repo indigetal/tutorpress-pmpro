@@ -614,7 +614,13 @@ try {
 	$d13 = (int) ( $data13['data']['id'] ?? 0 );
 	tutorpress_pmpro_lds_assert( $response13 instanceof WP_REST_Response && 200 === (int) $response13->get_status() && ! empty( $data13['success'] ) && $d13 > 0 && $d13 !== $m13, '13a-duplicate-ok' );
 	unset( $GLOBALS['pmpro_levels'][ $d13 ] );
-	tutorpress_pmpro_lds_assert( $expected13 === $read13( $m13 ) && $expected13 === $read13( $d13 ), '13a-allowlist' );
+	// Only a one-time bundle level's duplicate keeps the stored total.
+	$expected13d = array_merge( $expected13, array( 'tutorpress_regular_price' => null ) );
+	tutorpress_pmpro_lds_assert(
+		$expected13 === $read13( $m13 )
+		&& $expected13d === $read13( $d13 ),
+		'13a-allowlist'
+	);
 	$absent13 = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$lm} WHERE pmpro_membership_level_id = %d AND meta_key IN (%s,%s,%s,%s)", $d13, 'tutorpress_bundle_id', '_tutorpress_pmpro_level_removal_state', 'tutorpress_bundle_price', 'tutorpress_bundle_total_value' ) );
 	tutorpress_pmpro_lds_assert(
 		(string) $ac === (string) get_pmpro_membership_level_meta( $d13, 'tutorpress_course_id', true )

@@ -95,9 +95,9 @@ class TutorPress_PMPro_Mapper {
             $meta_provide_certificate = get_pmpro_membership_level_meta( $l['id'] ?? 0, 'provide_certificate', true );
             $meta_is_featured = get_pmpro_membership_level_meta( $l['id'] ?? 0, 'is_featured', true );
             
-            // Check for stored regular price (used when sale is active)
+            // A one-time bundle level keeps its course total here. On any other level it is an old copy of the price.
             $meta_regular_price = get_pmpro_membership_level_meta( $l['id'] ?? 0, 'tutorpress_regular_price', true );
-            
+
             // Sale window dates, used when a sale is scheduled.
             $meta_sale_from = get_pmpro_membership_level_meta( $l['id'] ?? 0, 'tutorpress_sale_price_from', true );
             $meta_sale_to = get_pmpro_membership_level_meta( $l['id'] ?? 0, 'tutorpress_sale_price_to', true );
@@ -109,11 +109,10 @@ class TutorPress_PMPro_Mapper {
         $cycle_number = isset( $l['cycle_number'] ) ? intval( $l['cycle_number'] ) : 0;
         $payment_type = ( $billing_amount <= 0 && $cycle_number === 0 ) ? 'one_time' : 'recurring';
 
-        // Determine enrollment_fee: if sale is active, use regular from meta; otherwise use current initial_payment
+        // enrollment_fee is initial_payment, except on a one-time bundle level, where it is the course total
         $enrollment_fee = isset( $l['initial_payment'] ) ? floatval( $l['initial_payment'] ) : 0.0;
-        
-        // If regular price meta exists (sale is active), use it for the UI's enrollment_fee field
-        if ( ! empty( $meta_regular_price ) ) {
+
+        if ( ! empty( $meta_regular_price ) && $this->is_one_time_bundle_level( (int) ( $l['id'] ?? 0 ) ) ) {
             $enrollment_fee = floatval( $meta_regular_price );
         }
 
@@ -169,7 +168,7 @@ class TutorPress_PMPro_Mapper {
             'description'       => $l['description'] ?? '',
             // regular_price here represents the recurring/renewal price (billing_amount)
             'regular_price'     => $billing_amount,
-            // enrollment_fee is the initial payment (regular, not sale price)
+            // enrollment_fee is the regular price (not the sale price)
             'enrollment_fee'    => $enrollment_fee,
             'payment_type'      => $payment_type,
             'recurring_value'   => $cycle_number,
@@ -192,6 +191,22 @@ class TutorPress_PMPro_Mapper {
             'expiration_period'          => $expiration_period,
             'expiration_date_pattern'    => $expiration_date_pattern,
         );
+    }
+
+    /**
+     * Whether only a bundle owns the level and its stored row bills once.
+     *
+     * Reads the row, because pmpro_getLevel rounds a tiny billing amount to 0. A failed read is false.
+     *
+     * @param int $level_id PMPro level ID.
+     * @return bool
+     */
+    public function is_one_time_bundle_level( int $level_id ): bool {
+        global $wpdb;
+        if ( (int) get_pmpro_membership_level_meta( $level_id, 'tutorpress_bundle_id', true ) <= 0 || (int) get_pmpro_membership_level_meta( $level_id, 'tutorpress_course_id', true ) > 0 ) {
+            return false;
+        }
+        return 1 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_membership_levels} WHERE id = %d AND billing_amount = 0 AND cycle_number = 0", $level_id ) );
     }
 
 }

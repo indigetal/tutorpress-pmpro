@@ -166,11 +166,10 @@ class Admin_Notices {
 		//   → Skip sale notice (sale price meta is for frontend display only)
 		// - Subscription bundles: Full sale pricing support (like courses)
 		//   → Show sale notice (when applicable)
+		$level = pmpro_getLevel( $level_id );
 		if ( ! empty( $bundle_id ) ) {
 			// For bundles, check if this is a one-time or subscription level
 			// One-time levels: initial_payment > 0, billing_amount = 0 (no recurring payments)
-			$level = pmpro_getLevel( $level_id );
-			
 			if ( $level && empty( $level->billing_amount ) ) {
 				// One-time bundle level - skip sale notice (sale price meta is display-only)
 				return;
@@ -187,15 +186,13 @@ class Admin_Notices {
 			$object_type = 'course';
 		}
 
-		// Check if sale price exists in meta
+		// Like checkout, ignore a sale that isn't above 0 and below the regular price
 		$sale_price = get_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price', true );
-		$regular_price_meta = get_pmpro_membership_level_meta( $level_id, 'tutorpress_regular_price', true );
-		
-		if ( empty( $sale_price ) || empty( $regular_price_meta ) || floatval( $regular_price_meta ) <= 0 ) {
-			return; // No sale configured
+		$regular_price = $level ? floatval( $level->initial_payment ) : 0.0;
+
+		if ( floatval( $sale_price ) <= 0 || floatval( $sale_price ) >= $regular_price ) {
+			return;
 		}
-		
-		$regular_price = floatval( $regular_price_meta );
 
 		// Get sale schedule
 		$sale_from = get_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price_from', true );
