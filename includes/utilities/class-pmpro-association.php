@@ -84,25 +84,6 @@ class PMPro_Association {
             $wpdb->query( $sql );
         }
     }
-
-    /**
-     * Remove all associations for a given PMPro level (any page).
-     * Useful when a level is deleted.
-     *
-     * @param int $level_id
-     * @return void
-     */
-    public static function remove_associations_for_level( $level_id ) {
-        if ( ! function_exists( 'pmpro_getAllLevels' ) ) {
-            return;
-        }
-        $level_id = absint( $level_id );
-        if ( $level_id <= 0 ) {
-            return;
-        }
-        global $wpdb;
-        $wpdb->delete( $wpdb->pmpro_memberships_pages, array( 'membership_id' => $level_id ), array( '%d' ) );
-    }
 }
 
 

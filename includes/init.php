@@ -36,7 +36,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	private $reconcile_scheduled = array();
 	private $reconcile_written = array();
 	private $permanent_delete_freeze = array();
-	/** Pending save per object: its operation (null once aborted) and bound REST request. */
+	/** Pending save per object: its operation, null once aborted. */
 	private $pending_operations = array();
 	/** Discovery result when a read did not finish. */
 	private const INCOMPLETE_DISCOVERY = array( 'incomplete' => true, 'ids' => array(), 'stale_ids' => array(), 'rows' => array(), 'one_time_ids' => array(), 'recurring_ids' => array(), 'marked_one_time_ids' => array(), 'marked_recurring_ids' => array(), 'owned_ids' => array(), 'listed_ids' => array() );
@@ -123,19 +123,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 		add_filter( 'pre_delete_post', array( $this, 'veto_permanent_pmpro_delete' ), 10, 3 );
 		add_action( 'before_delete_post', array( $this, 'delete_course_levels_on_delete' ), 10, 1 );
 
-		// Admin on-demand action for manual reconciliation
-		add_filter( 'bulk_actions-edit-courses', array( $this, 'add_reconcile_bulk_action' ) );
-		add_action( 'handle_bulk_actions-edit-courses', array( $this, 'handle_reconcile_bulk_action' ), 10, 3 );
-
 		// Bundle reconcile hooks (mirror course hooks)
 		add_action( 'rest_after_insert_course-bundle', array( $this, 'reconcile_bundle_levels_rest' ), 20, 3 );
 		add_action( 'save_post_course-bundle', array( $this, 'schedule_reconcile_bundle_levels' ), 999, 3 );
 		add_action( 'transition_post_status', array( $this, 'maybe_reconcile_bundle_on_status' ), 20, 3 );
 		add_action( 'before_delete_post', array( $this, 'delete_bundle_levels_on_delete' ), 10, 1 );
-
-		// Admin on-demand action for manual bundle reconciliation
-		add_filter( 'bulk_actions-edit-course-bundle', array( $this, 'add_reconcile_bulk_action' ) );
-		add_action( 'handle_bulk_actions-edit-course-bundle', array( $this, 'handle_reconcile_bulk_action' ), 10, 3 );
 
 		// Edit Level price copy, after our own level settings listener on this hook
 		add_action( 'pmpro_save_membership_level', array( $this, 'copy_edit_level_price' ), 20 );
@@ -243,16 +235,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 			$arr['pmpro'] = __( 'Paid Memberships Pro', 'tutorpress-pmpro' );
 		}
 
-		// Ensure Course Bundle in Tutor Pro is allowed when PMPro is selected.
-		// We hook into the addons list config and make a best-effort shim so the
-		// Course Bundle addon won't be blocked when `monetize_by` is `pmpro`.
-		add_filter( 'tutor_addons_lists_config', array( $this, 'allow_course_bundle_for_pmpro' ), 20 );
-		
-		// Also intercept the runtime monetization check so Course Bundle classes load.
-		add_filter( 'tutor_get_option', array( $this, 'intercept_monetize_by_for_course_bundle' ), 10, 2 );
-		
-		// Override is_monetize_by_tutor() for Course Bundle contexts when PMPro is selected
-		add_filter( 'pre_option_tutor_option', array( $this, 'intercept_tutor_utils_for_course_bundle' ), 10, 2 );
 		return $arr;
 	}
 
@@ -624,32 +606,26 @@ if ( ! defined( 'ABSPATH' ) ) {
 	}
 
 	/** Start a fresh operation for a save of this object, replacing any superseded pending one. */
-	private function start_pending_operation( int $object_id, ?\WP_REST_Request $request = null ): PMPro_Level_Resolution_Operation {
+	private function start_pending_operation( int $object_id ): PMPro_Level_Resolution_Operation {
 		$operation = new PMPro_Level_Resolution_Operation( $object_id );
-		$this->pending_operations[ $object_id ] = array( 'operation' => $operation, 'request' => $request );
+		$this->pending_operations[ $object_id ] = $operation;
 		return $operation;
 	}
 
-	/** This object's pending entry when unbound, bound to this request, or requested by shutdown (null). */
-	private function matching_pending_operation( int $object_id, ?\WP_REST_Request $request ): ?array {
-		$entry = $this->pending_operations[ $object_id ] ?? null;
-		return $entry && ( null === $request || null === $entry['request'] || $request === $entry['request'] ) ? $entry : null;
-	}
-
-	/** Take the pending save once, fresh if none matches, null if aborted. Only queued shutdown closures pass null. */
-	private function take_pending_operation( int $object_id, ?\WP_REST_Request $request = null ): ?PMPro_Level_Resolution_Operation {
-		$entry = $this->matching_pending_operation( $object_id, $request );
-		if ( null === $entry ) {
+	/** Take the pending save once: fresh if there is none, null if aborted. isset() can't tell those two apart. */
+	private function take_pending_operation( int $object_id ): ?PMPro_Level_Resolution_Operation {
+		if ( ! array_key_exists( $object_id, $this->pending_operations ) ) {
 			return new PMPro_Level_Resolution_Operation( $object_id );
 		}
+		$operation = $this->pending_operations[ $object_id ];
 		unset( $this->pending_operations[ $object_id ] );
-		return $entry['operation'];
+		return $operation;
 	}
 
 	/** Mark this save aborted so no queued continuation restarts it, unless a newer save replaced it. */
 	private function abort_pending_operation( int $object_id, PMPro_Level_Resolution_Operation $operation ): void {
-		if ( $operation === ( $this->pending_operations[ $object_id ]['operation'] ?? null ) ) {
-			$this->pending_operations[ $object_id ]['operation'] = null;
+		if ( $operation === ( $this->pending_operations[ $object_id ] ?? null ) ) {
+			$this->pending_operations[ $object_id ] = null;
 		}
 	}
 
@@ -688,7 +664,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$course_id = is_object( $post ) ? (int) $post->ID : (int) $post;
 
 		$this->reconcile_written[ $course_id ] = true;
-		$operation = $this->take_pending_operation( $course_id, $request );
+		$operation = $this->take_pending_operation( $course_id );
 		if ( $operation ) { $this->reconcile_course_levels( $course_id, array(), $operation ); }
 	}
 
@@ -753,7 +729,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$this->reconcile_scheduled[ $bundle_id ] = true;
 		$this->reconcile_written[ $bundle_id ] = true;
 
-		$operation = $this->take_pending_operation( $bundle_id, $request );
+		$operation = $this->take_pending_operation( $bundle_id );
 		if ( $operation ) { $this->reconcile_bundle_levels( $bundle_id, array(), $operation ); }
 	}
 
@@ -819,165 +795,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 			return;
 		}
 		$this->apply_permanent_pmpro_delete( (int) $post_id );
-		return;
-
-		global $wpdb;
-		$level_ids = array();
-		if ( isset( $wpdb->pmpro_memberships_pages ) ) {
-			$level_ids = $wpdb->get_col( $wpdb->prepare( "SELECT membership_id FROM {$wpdb->pmpro_memberships_pages} WHERE page_id = %d", $post_id ) );
-		}
-		$meta_ids = get_post_meta( $post_id, '_tutorpress_pmpro_levels', true );
-		if ( is_array( $meta_ids ) ) {
-			$level_ids = array_merge( $level_ids, $meta_ids );
-		}
-		// Also check reverse meta for bundle_id
-		if ( isset( $wpdb->pmpro_membership_levelmeta ) ) {
-			$reverse_meta_ids = $wpdb->get_col( $wpdb->prepare(
-				"SELECT pmpro_membership_level_id FROM {$wpdb->pmpro_membership_levelmeta} WHERE meta_key = %s AND meta_value = %s",
-				'tutorpress_bundle_id',
-				(string) $post_id
-			) );
-			$level_ids = array_merge( $level_ids, $reverse_meta_ids );
-		}
-		$level_ids = array_values( array_unique( array_map( 'intval', (array) $level_ids ) ) );
-		if ( empty( $level_ids ) ) {
-			return;
-		}
-
-		// Ensure cleanup class is available
-		if ( ! class_exists( '\\TUTORPRESS_PMPRO\\PMPro_Level_Cleanup' ) ) {
-			require_once $this->path . 'includes/utilities/class-pmpro-level-cleanup.php';
-		}
-
-		foreach ( $level_ids as $lid ) {
-			$owned_by_bundle = false;
-			if ( function_exists( 'get_pmpro_membership_level_meta' ) ) {
-				$owner = (int) get_pmpro_membership_level_meta( $lid, 'tutorpress_bundle_id', true );
-				$owned_by_bundle = ( $owner === $post_id );
-			}
-			if ( $owned_by_bundle ) {
-				\TUTORPRESS_PMPRO\PMPro_Level_Cleanup::full_delete_level( (int) $lid, true );
-				$this->log( '[TP-PMPRO] delete_bundle_levels_on_delete deleted_level_id=' . (int) $lid . ' bundle=' . $post_id );
-			}
-		}
-		delete_post_meta( $post_id, '_tutorpress_pmpro_levels' );
-		
-		// Delete bundle level group if empty
-		self::delete_course_level_group_if_empty( $post_id );
-	}
-
-	/**
-	 * Get reliable PMPro state for a course.
-	 *
-	 * - Discovers associations from pmpro_memberships_pages (source of truth)
-	 * - Verifies each level exists in pmpro_membership_levels
-	 * - Classifies levels as one_time or recurring
-	 * - Prunes stale associations and rewrites _tutorpress_pmpro_levels meta
-	 *
-	 * @param int   $course_id
-	 * @param array $ctx Optional context for logging
-	 * @return array {
-	 *     @type array $valid_ids All valid level IDs associated with this course
-	 *     @type array $one_time_ids Level IDs classified as one-time
-	 *     @type array $recurring_ids Level IDs classified as recurring
-	 * }
-	 */
-	private function get_course_pmpro_state( $course_id, $ctx = array() ) {
-		global $wpdb;
-		$course_id = (int) $course_id;
-		$src = is_array( $ctx ) && isset( $ctx['source'] ) ? $ctx['source'] : 'unknown';
-
-		// Discover associations from pmpro_memberships_pages (primary source of truth)
-		$associated_ids = array();
-		if ( isset( $wpdb->pmpro_memberships_pages ) ) {
-			$associated_ids = $wpdb->get_col( $wpdb->prepare(
-				"SELECT membership_id FROM {$wpdb->pmpro_memberships_pages} WHERE page_id = %d",
-				$course_id
-			) );
-		}
-		$associated_ids = array_map( 'intval', (array) $associated_ids );
-
-		// Also read _tutorpress_pmpro_levels meta (secondary source)
-		$meta_ids = get_post_meta( $course_id, '_tutorpress_pmpro_levels', true );
-		if ( ! is_array( $meta_ids ) ) {
-			$meta_ids = array();
-		}
-		$meta_ids = array_map( 'intval', $meta_ids );
-
-		// Discover levels via reverse meta (tertiary source — catches orphaned reverse-meta-only levels)
-		$reverse_meta_ids = array();
-		if ( isset( $wpdb->pmpro_membership_levelmeta ) ) {
-			$reverse_meta_ids = $wpdb->get_col( $wpdb->prepare(
-				"SELECT pmpro_membership_level_id FROM {$wpdb->pmpro_membership_levelmeta} WHERE meta_key = %s AND meta_value = %s",
-				'tutorpress_course_id',
-				(string) $course_id
-			) );
-		}
-		$reverse_meta_ids = array_map( 'intval', (array) $reverse_meta_ids );
-
-		// Union of all three sources
-		$candidate_ids = array_values( array_unique( array_merge( $associated_ids, $meta_ids, $reverse_meta_ids ) ) );
-
-		// Verify each candidate level exists in pmpro_membership_levels and classify
-		$valid_ids = array();
-		$one_time_ids = array();
-		$recurring_ids = array();
-		$stale_ids = array();
-
-		foreach ( $candidate_ids as $lid ) {
-			if ( ! $lid ) {
-				continue;
-			}
-			$row = $wpdb->get_row( $wpdb->prepare(
-				"SELECT id, billing_amount, cycle_number FROM {$wpdb->pmpro_membership_levels} WHERE id = %d",
-				$lid
-			), ARRAY_A );
-
-			if ( ! $row || ! isset( $row['id'] ) ) {
-				// Level doesn't exist in PMPro DB → stale
-				$stale_ids[] = $lid;
-				continue;
-			}
-
-			$valid_ids[] = (int) $row['id'];
-			$billing = isset( $row['billing_amount'] ) ? (float) $row['billing_amount'] : 0.0;
-			$cycle = isset( $row['cycle_number'] ) ? (int) $row['cycle_number'] : 0;
-			$is_one_time = ( $billing <= 0 && $cycle === 0 );
-
-			if ( $is_one_time ) {
-				$one_time_ids[] = (int) $row['id'];
-			} else {
-				$recurring_ids[] = (int) $row['id'];
-			}
-		}
-
-        // Prune stale associations and rewrite meta
-        if ( ! empty( $stale_ids ) ) {
-            // Ensure cleanup class is available
-            if ( ! class_exists( '\\TUTORPRESS_PMPRO\\PMPro_Level_Cleanup' ) ) {
-                require_once $this->path . 'includes/utilities/class-pmpro-level-cleanup.php';
-            }
-            foreach ( $stale_ids as $sid ) {
-                // Use full_delete_level for stale ids so we also remove any lingering
-                // level meta, categories and association rows even when the level
-                // row itself may already be missing. full_delete_level is idempotent
-                // and safe when called for non-existent ids.
-                \TUTORPRESS_PMPRO\PMPro_Level_Cleanup::full_delete_level( $sid, true );
-                $this->log( '[TP-PMPRO] get_course_pmpro_state pruned_stale_level=' . $sid . ' course=' . $course_id . ' source=' . $src );
-            }
-            $this->log( '[TP-PMPRO] get_course_pmpro_state pruned_stale_count=' . count( $stale_ids ) . ' course=' . $course_id . ' source=' . $src );
-        }
-
-		// Rewrite _tutorpress_pmpro_levels to match verified valid_ids
-		update_post_meta( $course_id, '_tutorpress_pmpro_levels', $valid_ids );
-
-		$this->log( '[TP-PMPRO] get_course_pmpro_state discovered; course=' . $course_id . ' valid=' . count( $valid_ids ) . ' one_time=' . count( $one_time_ids ) . ' recurring=' . count( $recurring_ids ) . ' stale=' . count( $stale_ids ) . ' source=' . $src );
-
-		return array(
-			'valid_ids'     => $valid_ids,
-			'one_time_ids'  => $one_time_ids,
-			'recurring_ids' => $recurring_ids,
-		);
 	}
 
 	/**
@@ -1055,116 +872,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 
 		return $total;
-	}
-
-	/**
-	 * Get reliable PMPro state for a bundle.
-	 *
-	 * - Discovers associations from pmpro_memberships_pages (source of truth)
-	 * - Verifies each level exists in pmpro_membership_levels
-	 * - Classifies levels as one_time or recurring
-	 * - Prunes stale associations and rewrites _tutorpress_pmpro_levels meta
-	 *
-	 * @param int   $bundle_id
-	 * @param array $ctx Optional context for logging
-	 * @return array {
-	 *     @type array $valid_ids All valid level IDs associated with this bundle
-	 *     @type array $one_time_ids Level IDs classified as one-time
-	 *     @type array $recurring_ids Level IDs classified as recurring
-	 * }
-	 */
-	private function get_bundle_pmpro_state( $bundle_id, $ctx = array() ) {
-		global $wpdb;
-		$bundle_id = (int) $bundle_id;
-		$src = is_array( $ctx ) && isset( $ctx['source'] ) ? $ctx['source'] : 'unknown';
-
-		// Discover associations from pmpro_memberships_pages (primary source of truth)
-		$associated_ids = array();
-		if ( isset( $wpdb->pmpro_memberships_pages ) ) {
-			$associated_ids = $wpdb->get_col( $wpdb->prepare(
-				"SELECT membership_id FROM {$wpdb->pmpro_memberships_pages} WHERE page_id = %d",
-				$bundle_id
-			) );
-		}
-		$associated_ids = array_map( 'intval', (array) $associated_ids );
-
-		// Also read _tutorpress_pmpro_levels meta (secondary source)
-		$meta_ids = get_post_meta( $bundle_id, '_tutorpress_pmpro_levels', true );
-		if ( ! is_array( $meta_ids ) ) {
-			$meta_ids = array();
-		}
-		$meta_ids = array_map( 'intval', $meta_ids );
-
-		// Discover levels via reverse meta (tertiary source — catches orphaned reverse-meta-only levels)
-		$reverse_meta_ids = array();
-		if ( isset( $wpdb->pmpro_membership_levelmeta ) ) {
-			$reverse_meta_ids = $wpdb->get_col( $wpdb->prepare(
-				"SELECT pmpro_membership_level_id FROM {$wpdb->pmpro_membership_levelmeta} WHERE meta_key = %s AND meta_value = %s",
-				'tutorpress_bundle_id',
-				(string) $bundle_id
-			) );
-		}
-		$reverse_meta_ids = array_map( 'intval', (array) $reverse_meta_ids );
-
-		// Union of all three sources
-		$candidate_ids = array_values( array_unique( array_merge( $associated_ids, $meta_ids, $reverse_meta_ids ) ) );
-
-		// Verify each candidate level exists in pmpro_membership_levels and classify
-		$valid_ids = array();
-		$one_time_ids = array();
-		$recurring_ids = array();
-		$stale_ids = array();
-
-		foreach ( $candidate_ids as $lid ) {
-			if ( ! $lid ) {
-				continue;
-			}
-			$row = $wpdb->get_row( $wpdb->prepare(
-				"SELECT id, billing_amount, cycle_number FROM {$wpdb->pmpro_membership_levels} WHERE id = %d",
-				$lid
-			), ARRAY_A );
-
-			if ( ! $row || ! isset( $row['id'] ) ) {
-				// Level doesn't exist in PMPro DB → stale
-				$stale_ids[] = $lid;
-				continue;
-			}
-
-			$valid_ids[] = (int) $row['id'];
-			$billing = isset( $row['billing_amount'] ) ? (float) $row['billing_amount'] : 0.0;
-			$cycle = isset( $row['cycle_number'] ) ? (int) $row['cycle_number'] : 0;
-			$is_one_time = ( $billing <= 0 && $cycle === 0 );
-
-			if ( $is_one_time ) {
-				$one_time_ids[] = (int) $row['id'];
-			} else {
-				$recurring_ids[] = (int) $row['id'];
-			}
-		}
-
-		// Prune stale associations and rewrite meta
-		if ( ! empty( $stale_ids ) ) {
-			// Ensure cleanup class is available
-			if ( ! class_exists( '\\TUTORPRESS_PMPRO\\PMPro_Level_Cleanup' ) ) {
-				require_once $this->path . 'includes/utilities/class-pmpro-level-cleanup.php';
-			}
-			foreach ( $stale_ids as $sid ) {
-				// Use full_delete_level for stale ids so we also remove any lingering
-				// level meta, categories and association rows even when the level
-				// row itself may already be missing. full_delete_level is idempotent
-				// and safe when called for non-existent ids.
-				\TUTORPRESS_PMPRO\PMPro_Level_Cleanup::full_delete_level( $sid, true );
-			}
-		}
-
-		// Rewrite _tutorpress_pmpro_levels to match verified valid_ids
-		update_post_meta( $bundle_id, '_tutorpress_pmpro_levels', $valid_ids );
-
-		return array(
-			'valid_ids'     => $valid_ids,
-			'one_time_ids'  => $one_time_ids,
-			'recurring_ids' => $recurring_ids,
-		);
 	}
 
 	/**
@@ -1685,9 +1392,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * `initial_payment` always holds the regular price. A valid sale goes in level meta, and
 	 * Sale_Price_Handler applies it at checkout and display.
 	 *
-	 * NOTE: Bundles do NOT use this method. Bundle one-time purchases have a single price
-	 * (the instructor-set bundle price) with no sale price functionality. Bundle pricing
-	 * is handled directly in handle_one_time_branch().
+	 * Only handle_both_and_all_branch() calls this, and only for courses. It prices bundles with
+	 * set_bundle_pricing_meta(). The one-time branch prices both types with price_one_time_level().
 	 * 
 	 * Course pricing:
 	 * - regular_price: Instructor-set via tutor_course_price meta
@@ -2073,9 +1779,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * Permanently delete PMPro levels associated with a course/bundle when the post is deleted.
 	 *
 	 * - Does NOT run for unpublish/trash; only for permanent delete.
-	 * - Deletes levels that are owned by the course (level meta tutorpress_course_id matches),
-	 *   or levels whose association count is 1 (only mapped to this course).
-	 * - Otherwise, only removes the course-level association and prunes course meta.
+	 * - apply_permanent_pmpro_delete() decides what happens to each level.
 	 *
 	 * @param int $post_id
 	 * @return void
@@ -2087,51 +1791,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 			return;
 		}
 		$this->apply_permanent_pmpro_delete( (int) $post_id );
-		return;
-
-		global $wpdb;
-		$level_ids = array();
-		if ( isset( $wpdb->pmpro_memberships_pages ) ) {
-			$level_ids = $wpdb->get_col( $wpdb->prepare( "SELECT membership_id FROM {$wpdb->pmpro_memberships_pages} WHERE page_id = %d", $post_id ) );
-		}
-		$meta_ids = get_post_meta( $post_id, '_tutorpress_pmpro_levels', true );
-		if ( is_array( $meta_ids ) ) {
-			$level_ids = array_merge( $level_ids, $meta_ids );
-		}
-		$level_ids = array_values( array_unique( array_map( 'intval', (array) $level_ids ) ) );
-		if ( empty( $level_ids ) ) {
-			return;
-		}
-
-		// Ensure cleanup class is available
-		if ( ! class_exists( '\\TUTORPRESS_PMPRO\\PMPro_Level_Cleanup' ) ) {
-			require_once $this->path . 'includes/utilities/class-pmpro-level-cleanup.php';
-		}
-
-		foreach ( $level_ids as $lid ) {
-			$owned_by_course = false;
-			if ( function_exists( 'get_pmpro_membership_level_meta' ) ) {
-				$owner = (int) get_pmpro_membership_level_meta( $lid, 'tutorpress_course_id', true );
-				$owned_by_course = ( $owner === $post_id );
-			}
-
-			$assoc_count = 0;
-			if ( isset( $wpdb->pmpro_memberships_pages ) ) {
-				$assoc_count = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->pmpro_memberships_pages} WHERE membership_id = %d", $lid ) );
-			}
-
-			if ( $owned_by_course || $assoc_count <= 1 ) {
-				\TUTORPRESS_PMPRO\PMPro_Level_Cleanup::full_delete_level( $lid, true );
-			} else {
-				\TUTORPRESS_PMPRO\PMPro_Level_Cleanup::remove_course_level_mapping( $post_id, $lid );
-			}
-		}
-
-		// Clear course meta after cleanup
-		delete_post_meta( $post_id, '_tutorpress_pmpro_levels' );
-		
-		// Drop the object's level group when it has no levels left.
-		self::delete_course_level_group_if_empty( $post_id );
 	}
 
 	/**
@@ -2369,43 +2028,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 	}
 
 	/**
-	 * Add a bulk action for manual reconciliation.
-	 *
-	 * @param array $bulk_actions The existing bulk actions.
-	 * @return array
-	 */
-	public function add_reconcile_bulk_action( $bulk_actions ) {
-		$bulk_actions['reconcile_pmpro_levels'] = __( 'Reconcile PMPro Levels', 'tutorpress-pmpro' );
-		return $bulk_actions;
-	}
-
-	/**
-	 * Handle the bulk action for manual reconciliation.
-	 *
-	 * @param string $redirect_to The redirect URL.
-	 * @param string $action      The action being taken.
-	 * @param array  $ids         The item IDs.
-	 * @return string
-	 */
-	public function handle_reconcile_bulk_action( $redirect_to, $action, $ids ) {
-		if ( $action !== 'reconcile_pmpro_levels' ) {
-			return $redirect_to;
-		}
-
-		$course_ids = array_map( 'intval', $ids );
-		foreach ( $course_ids as $course_id ) {
-			// Schedule reconcile for each selected course
-			if ( ! wp_next_scheduled( 'tp_pmpro_reconcile_course', array( $course_id ) ) ) {
-				wp_schedule_single_event( time() + 1, 'tp_pmpro_reconcile_course', array( $course_id ) );
-				$this->log( '[TP-PMPRO] Bulk reconcile scheduled for course=' . $course_id );
-			}
-		}
-
-		$redirect_to = add_query_arg( 'reconcile_bulk_action', 'success', $redirect_to );
-		return $redirect_to;
-	}
-
-	/**
 	 * Log a message if TP_PMPRO_LOG is enabled.
 	 *
 	 * @param string $message The message to log.
@@ -2620,60 +2242,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 		return true;
 	}
 
-
-	/**
-	 * Delete the level group for a course or bundle if it's empty.
-	 *
-	 * Unused: deleting the object removes its group through PMPro_Level_Cleanup::delete_owned_empty_group().
-	 *
-	 * @since 1.6.0
-	 * @since 1.7.0 Added bundle support
-	 * @param int $object_id The course or bundle ID
-	 * @return void
-	 */
-	public static function delete_course_level_group_if_empty( $object_id ) {
-		if ( ! function_exists( 'pmpro_delete_level_group' ) || ! function_exists( 'pmpro_get_level_ids_for_group' ) ) {
-			return;
-		}
-
-		$group_id = get_post_meta( $object_id, '_tutorpress_pmpro_group_id', true );
-		if ( ! $group_id ) {
-			return;
-		}
-
-		$post_type = get_post_type( $object_id );
-		$object_label = ( 'course-bundle' === $post_type ) ? 'bundle' : 'course';
-		$group_exists = function_exists( 'pmpro_get_level_group' ) ? pmpro_get_level_group( $group_id ) : true;
-
-		if ( ! $group_exists ) {
-			delete_post_meta( $object_id, '_tutorpress_pmpro_group_id' );
-			if ( defined( 'TP_PMPRO_LOG' ) && TP_PMPRO_LOG ) {
-				error_log( '[TP-PMPRO] delete_course_level_group_if_empty cleared_stale_group_meta=' . $group_id . ' ' . $object_label . '=' . $object_id . ' blog_id=' . get_current_blog_id() );
-			}
-			return;
-		}
-
-		$levels_in_group = pmpro_get_level_ids_for_group( $group_id );
-		if ( empty( $levels_in_group ) ) {
-			$deleted = pmpro_delete_level_group( $group_id );
-			$group_still_exists = function_exists( 'pmpro_get_level_group' ) ? pmpro_get_level_group( $group_id ) : ! $deleted;
-			if ( $deleted || ! $group_still_exists ) {
-				delete_post_meta( $object_id, '_tutorpress_pmpro_group_id' );
-				if ( defined( 'TP_PMPRO_LOG' ) && TP_PMPRO_LOG ) {
-					$log_action = $deleted ? 'deleted_group=' : 'cleared_deleted_group_meta=';
-					error_log( '[TP-PMPRO] delete_course_level_group_if_empty ' . $log_action . $group_id . ' ' . $object_label . '=' . $object_id . ' blog_id=' . get_current_blog_id() );
-				}
-			} else {
-				if ( defined( 'TP_PMPRO_LOG' ) && TP_PMPRO_LOG ) {
-					error_log( '[TP-PMPRO] delete_course_level_group_if_empty failed to delete group=' . $group_id . ' ' . $object_label . '=' . $object_id . ' blog_id=' . get_current_blog_id() );
-				}
-			}
-		} else {
-			if ( defined( 'TP_PMPRO_LOG' ) && TP_PMPRO_LOG ) {
-				error_log( '[TP-PMPRO] delete_course_level_group_if_empty group_not_empty=' . $group_id . ' level_count=' . count( $levels_in_group ) . ' ' . $object_label . '=' . $object_id . ' blog_id=' . get_current_blog_id() );
-			}
-		}
-	}
 
 	/**
 	 * Provide stub WooCommerce functions for Tutor LMS bundle code.

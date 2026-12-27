@@ -159,11 +159,6 @@ class PaidMembershipsPro {
             $this->pricing_display
         );
         
-        // Register PMPro admin settings hooks early (needed before wp hook)
-        add_action( 'pmpro_membership_level_after_other_settings', array( $this->level_settings, 'display_courses_categories' ) );
-        add_action( 'pmpro_save_membership_level', array( $this->level_settings, 'pmpro_settings' ) );
-        add_filter( 'tutor/options/attr', array( $this->level_settings, 'add_options' ) );
-        
         // Register backend pricing hooks (for admin/REST API display)
         $this->backend_pricing->register_hooks();
         
@@ -217,10 +212,15 @@ class PaidMembershipsPro {
             return;
         }
 
-        // Register frontend service hooks
+        // Register frontend service hooks once per request. The flag is set last, so an interrupted run is retried.
+        static $registered = false;
+        if ( $registered ) {
+            return;
+        }
         $this->pricing_display->register_hooks();
         $this->enrollment_ui->register_hooks();
         $this->pmpro_orders_integration->register_hooks();
+        $registered = true;
     }
 
     /**
@@ -270,26 +270,6 @@ class PaidMembershipsPro {
      */
     private function wire_membership_only_mode_filter() {
         add_filter( 'tutor_membership_only_mode', array( $this, 'filter_tutor_membership_only_mode' ) );
-    }
-
-    /**
-     * Get the effective selling option for a course, respecting membership-only mode.
-     * 
-     * When membership-only mode is enabled, override all courses
-     * to use SELLING_OPTION_MEMBERSHIP regardless of their individual settings.
-     *
-     * @since 1.4.0
-     * @param int $course_id Course ID.
-     * @return string Selling option constant.
-     */
-    public function get_effective_selling_option( $course_id ) {
-        // If membership-only mode is enabled, force MEMBERSHIP selling option
-        if ( self::tutorpress_pmpro_membership_only_enabled() ) {
-            return \TUTOR\Course::SELLING_OPTION_MEMBERSHIP;
-        }
-
-        // Otherwise return the course's actual selling option
-        return \TUTOR\Course::get_selling_option( $course_id );
     }
 
     /**
