@@ -39,9 +39,6 @@ class TutorPress_PMPro_Mapper {
                 'trial_limit'     => isset( $ui['trial_value'] ) ? intval( $ui['trial_value'] ) : 0,
                 'trial_amount'    => isset( $ui['trial_fee'] ) ? floatval( $ui['trial_fee'] ) : 0.0,
                 'meta'            => array(
-                    'sale_price' => isset( $ui['sale_price'] ) ? $ui['sale_price'] : null,
-                    'sale_price_from' => isset( $ui['sale_price_from'] ) ? $ui['sale_price_from'] : null,
-                    'sale_price_to' => isset( $ui['sale_price_to'] ) ? $ui['sale_price_to'] : null,
                     'provide_certificate' => isset( $ui['provide_certificate'] ) ? (bool) $ui['provide_certificate'] : null,
                     'is_featured' => isset( $ui['is_featured'] ) ? (bool) $ui['is_featured'] : null,
                 ),
@@ -62,9 +59,6 @@ class TutorPress_PMPro_Mapper {
             'trial_limit'     => isset( $ui['trial_value'] ) ? intval( $ui['trial_value'] ) : 0,
             'trial_amount'    => isset( $ui['trial_fee'] ) ? floatval( $ui['trial_fee'] ) : 0.0,
             'meta'            => array(
-                'sale_price' => isset( $ui['sale_price'] ) ? $ui['sale_price'] : null,
-                'sale_price_from' => isset( $ui['sale_price_from'] ) ? $ui['sale_price_from'] : null,
-                'sale_price_to' => isset( $ui['sale_price_to'] ) ? $ui['sale_price_to'] : null,
                 'provide_certificate' => isset( $ui['provide_certificate'] ) ? (bool) $ui['provide_certificate'] : null,
                 'is_featured' => isset( $ui['is_featured'] ) ? (bool) $ui['is_featured'] : null,
             ),
@@ -80,7 +74,6 @@ class TutorPress_PMPro_Mapper {
     public function map_pmpro_to_ui( $level ): array {
         $l = is_object( $level ) ? (array) $level : (array) $level;
         // Read level meta values (UI-only fields)
-        $meta_sale = null;
         $meta_tutorpress_sale = null;
         $meta_provide_certificate = null;
         $meta_is_featured = null;
@@ -90,7 +83,6 @@ class TutorPress_PMPro_Mapper {
         $meta_sale_to = null;
         
         if ( function_exists( 'get_pmpro_membership_level_meta' ) ) {
-            $meta_sale = get_pmpro_membership_level_meta( $l['id'] ?? 0, 'sale_price', true );
             $meta_tutorpress_sale = get_pmpro_membership_level_meta( $l['id'] ?? 0, 'tutorpress_sale_price', true );
             $meta_provide_certificate = get_pmpro_membership_level_meta( $l['id'] ?? 0, 'provide_certificate', true );
             $meta_is_featured = get_pmpro_membership_level_meta( $l['id'] ?? 0, 'is_featured', true );
@@ -112,7 +104,7 @@ class TutorPress_PMPro_Mapper {
         // enrollment_fee is initial_payment, except on a one-time bundle level with a higher course total
         $enrollment_fee = isset( $l['initial_payment'] ) ? floatval( $l['initial_payment'] ) : 0.0;
 
-        $sale_price = ( $meta_sale !== '' && $meta_sale !== null && $meta_sale !== false ) ? $meta_sale : null;
+        $sale_price = null;
         if ( is_scalar( $meta_tutorpress_sale ) && '' !== $meta_tutorpress_sale && null !== $meta_tutorpress_sale && false !== $meta_tutorpress_sale ) {
             $checkout_sale_amount = floatval( $meta_tutorpress_sale );
             if ( $checkout_sale_amount > 0 && $checkout_sale_amount < $enrollment_fee ) {

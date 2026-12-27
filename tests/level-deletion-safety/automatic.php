@@ -631,10 +631,12 @@ try {
 	update_pmpro_membership_level_meta( $ns15, 'tutorpress_sale_price', '9' );
 	update_pmpro_membership_level_meta( $ns15, 'sale_price', '2' );
 	$tp15c_col = $tp15c_plan( $c15n, $ns15 );
-	tutorpress_pmpro_lds_assert( is_array( $tp15c_col ) && 2.0 === (float) $tp15c_col['sale_price'] && 9.0 === (float) $tp15c_col['enrollment_fee'] && 0.0 === (float) $tp15c_col['regular_price'], '15c-col-not-below' );
-	delete_pmpro_membership_level_meta( $ns15, 'tutorpress_sale_price' );
-	$tp15c_col = $tp15c_plan( $c15n, $ns15 );
-	tutorpress_pmpro_lds_assert( is_array( $tp15c_col ) && 2.0 === (float) $tp15c_col['sale_price'] && 9.0 === (float) $tp15c_col['enrollment_fee'] && 0.0 === (float) $tp15c_col['regular_price'], '15c-col-legacy' );
+	tutorpress_pmpro_lds_assert(
+		is_array( $tp15c_col ) && null === $tp15c_col['sale_price']
+		&& 9.0 === (float) $tp15c_col['enrollment_fee']
+		&& 0.0 === (float) $tp15c_col['regular_price'],
+		'15c-col-not-below'
+	);
 	tutorpress_pmpro_lds_pass( '15C-fixtures' );
 } catch ( Throwable $ex ) { fwrite( STDERR, $ex->getMessage() . ' ' . $ex->getFile() . ':' . $ex->getLine() . "\n" ); $tutorpress_pmpro_lds_failed = true; } finally { $tutorpress_pmpro_lds_automatic_cleanup(); }
 register_shutdown_function( $tutorpress_pmpro_lds_automatic_cleanup );

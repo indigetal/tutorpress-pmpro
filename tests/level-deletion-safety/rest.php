@@ -582,8 +582,6 @@ try {
 	$copied13 = array(
 		'provide_certificate' => '0',
 		'is_featured' => '',
-		'sale_price_from' => '2026-10-01 00:00:00',
-		'sale_price_to' => '',
 		'tutorpress_sale_price_from' => '2026-10-02 00:00:00',
 		'tutorpress_sale_price_to' => '2026-11-01 00:00:00',
 		'tutorpress_regular_price' => '0',

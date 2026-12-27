@@ -183,6 +183,32 @@ try {
 	$want = array( 'copy' => array(), 'sale' => array( '50' ), 'stored' => 99.0, 'checkout' => 50.0,
 		'active' => array( 50.0, 99.0, true ), 'fee' => 99.0, 'sale_price' => '50' );
 	tutorpress_pmpro_lds_assert( $want === $got, 'bundle-recur ' . wp_json_encode( $got ) );
+	$fields = array( 'sale_price', 'sale_price_from', 'sale_price_to' ); $name = "{$token} Sale plan";
+	$first = array( 30, '2000-01-01 00:00:00', '2100-01-01 00:00:00' );
+	$next = array( 45, '2001-01-01 00:00:00', '2099-01-01 00:00:00' );
+	$plan = $make( 'create_subscription_plan', $name, array( 'plan_name' => $name, 'course_id' => $course,
+		'enrollment_fee' => 60, 'recurring_price' => 5, 'recurring_value' => 1, 'recurring_interval' => 'month' )
+		+ array_combine( $fields, $first ) );
+	$copy = $make( 'duplicate_subscription_plan', "{$name} (Copy)", array( 'id' => $plan, 'course_id' => $course ) );
+	$offers = function () use ( $ctl, $get, $engine, $fields, $plan, $copy ) {
+		$plans = array_column( $ctl->get_course_subscriptions( $get )->get_data()['data']['plans'], null, 'id' );
+		tutorpress_pmpro_lds_assert( isset( $plans[ $plan ], $plans[ $copy ] ), 'recur-sale GET' );
+		return array_map( fn( $id ) => array( ...array_map( fn( $key ) => $plans[ $id ][ $key ], $fields ),
+			$engine->get_active_price_for_level( $id )['price'] ), array( $plan, $copy ) );
+	};
+	$got = array( $offers() );
+	foreach ( array( $next, array( null, null, null ) ) as $sent ) {
+		$req = new WP_REST_Request( 'POST', '/' ); $sent = array_combine( $fields, $sent );
+		$sent += array( 'id' => $plan, 'course_id' => $course, 'enrollment_fee' => 60 );
+		foreach ( $sent as $key => $value ) { $req->set_param( $key, $value ); }
+		$ctl->update_subscription_plan( $req ); tpwp4_commit(); $got[] = $offers();
+	}
+	// The copy keeps the sale it was made with.
+	$kept = array( '30', '2000-01-01 00:00:00', '2100-01-01 00:00:00', 30.0 );
+	$want = array( array( $kept, $kept ),
+		array( array( '45', '2001-01-01 00:00:00', '2099-01-01 00:00:00', 45.0 ), $kept ),
+		array( array( null, null, null, 60.0 ), $kept ) );
+	tutorpress_pmpro_lds_assert( $want === $got, 'recur-sale ' . wp_json_encode( $got ) );
 	tutorpress_pmpro_lds_assert( array() === $GLOBALS['tpwp4']['http'], 'no-http' );
 	tutorpress_pmpro_lds_pass( 'wp4-data' );
 } catch ( Throwable $ex ) {

@@ -556,7 +556,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 			// One-time plans get their price and sale from the next course or bundle save, in
 			// reconcile_course_levels or reconcile_bundle_levels.
 
-			// Persist any UI-only meta (sale_price etc.) if present in mapper output
+			// Persist any UI-only meta (is_featured etc.) if present in mapper output
 			if ( isset( $level_data['meta'] ) && is_array( $level_data['meta'] ) ) {
 				foreach ( $level_data['meta'] as $meta_key => $meta_val ) {
 					// Normalize boolean-like values to integers for storage
@@ -576,14 +576,16 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 
 			// Store sale window dates under the tutorpress_ prefix.
 			// TutorPress already handles GMT conversion, so store as-is
+			$sale_price_from = $request->get_params()['sale_price_from'] ?? null;
+			$sale_price_to   = $request->get_params()['sale_price_to'] ?? null;
 			if ( function_exists( 'update_pmpro_membership_level_meta' ) ) {
 				// Store sale_price_from if provided
-				if ( isset( $level_data['meta']['sale_price_from'] ) && ! empty( $level_data['meta']['sale_price_from'] ) ) {
-					update_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price_from', $level_data['meta']['sale_price_from'] );
+				if ( ! empty( $sale_price_from ) ) {
+					update_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price_from', $sale_price_from );
 				}
 				// Store sale_price_to if provided
-				if ( isset( $level_data['meta']['sale_price_to'] ) && ! empty( $level_data['meta']['sale_price_to'] ) ) {
-					update_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price_to', $level_data['meta']['sale_price_to'] );
+				if ( ! empty( $sale_price_to ) ) {
+					update_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price_to', $sale_price_to );
 				}
 			}
 
@@ -594,7 +596,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 				$regular_initial_payment = floatval( $db_level_data['initial_payment'] );
 				if ( $regular_initial_payment > 0 ) {
 					// Call static method to handle sale price logic
-					\TUTORPRESS_PMPRO\Init::handle_sale_price_for_subscription( $level_id, $regular_initial_payment );
+					\TUTORPRESS_PMPRO\Init::handle_sale_price_for_subscription( $level_id, $regular_initial_payment, $request->get_params()['sale_price'] ?? null );
 				}
 			}
 		}
@@ -751,14 +753,16 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 
 	// Store sale window dates under the tutorpress_ prefix.
 	// TutorPress already handles GMT conversion, so store as-is
+	$sale_price_from = $request->get_params()['sale_price_from'] ?? null;
+	$sale_price_to   = $request->get_params()['sale_price_to'] ?? null;
 	if ( function_exists( 'update_pmpro_membership_level_meta' ) ) {
 		// Store sale_price_from if provided
-		if ( isset( $incoming_meta['meta']['sale_price_from'] ) && ! empty( $incoming_meta['meta']['sale_price_from'] ) ) {
-			update_pmpro_membership_level_meta( $plan_id, 'tutorpress_sale_price_from', $incoming_meta['meta']['sale_price_from'] );
+		if ( ! empty( $sale_price_from ) ) {
+			update_pmpro_membership_level_meta( $plan_id, 'tutorpress_sale_price_from', $sale_price_from );
 		}
 		// Store sale_price_to if provided
-		if ( isset( $incoming_meta['meta']['sale_price_to'] ) && ! empty( $incoming_meta['meta']['sale_price_to'] ) ) {
-			update_pmpro_membership_level_meta( $plan_id, 'tutorpress_sale_price_to', $incoming_meta['meta']['sale_price_to'] );
+		if ( ! empty( $sale_price_to ) ) {
+			update_pmpro_membership_level_meta( $plan_id, 'tutorpress_sale_price_to', $sale_price_to );
 		}
 	}
 
@@ -769,7 +773,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 		$regular_initial_payment = floatval( $update_data['initial_payment'] );
 		if ( $regular_initial_payment > 0 ) {
 			// Call static method to handle sale price logic
-			\TUTORPRESS_PMPRO\Init::handle_sale_price_for_subscription( $plan_id, $regular_initial_payment );
+			\TUTORPRESS_PMPRO\Init::handle_sale_price_for_subscription( $plan_id, $regular_initial_payment, $request->get_params()['sale_price'] ?? null );
 		}
 	}
 
@@ -897,9 +901,6 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 					$copied_meta_keys = array(
 						'provide_certificate',
 						'is_featured',
-						'sale_price',
-						'sale_price_from',
-						'sale_price_to',
 						'tutorpress_sale_price_from',
 						'tutorpress_sale_price_to',
 						'tutorpress_sale_price',

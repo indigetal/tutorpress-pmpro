@@ -1755,9 +1755,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @since 1.5.0
 	 * @param int   $level_id                PMPro level ID
 	 * @param float $regular_initial_payment Regular first payment amount
+	 * @param mixed $sale_price              Sale price from the request. Empty, or not above 0, ends the sale.
 	 * @return void
 	 */
-	public static function handle_sale_price_for_subscription( $level_id, $regular_initial_payment ) {
+	public static function handle_sale_price_for_subscription( $level_id, $regular_initial_payment, $sale_price ) {
 		if ( ! function_exists( 'get_pmpro_membership_level_meta' ) || ! function_exists( 'update_pmpro_membership_level_meta' ) || ! function_exists( 'delete_pmpro_membership_level_meta' ) ) {
 			return;
 		}
@@ -1771,10 +1772,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 		delete_pmpro_membership_level_meta( $level_id, 'tutorpress_regular_price' );
 
 		// Check if sale price was explicitly removed (0, null, or empty)
-		$sale_price_meta = get_pmpro_membership_level_meta( $level_id, 'sale_price', true );
-		if ( empty( $sale_price_meta ) || floatval( $sale_price_meta ) <= 0 ) {
+		if ( empty( $sale_price ) || floatval( $sale_price ) <= 0 ) {
 			// User removed sale price - clean up ALL sale meta
-			delete_pmpro_membership_level_meta( $level_id, 'sale_price' );
 			delete_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price' );
 			delete_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price_from' );
 			delete_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price_to' );
@@ -1784,10 +1783,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 			}
 		} else {
 			// Sale price exists - store in prefixed meta for runtime filters
-			update_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price', floatval( $sale_price_meta ) );
+			update_pmpro_membership_level_meta( $level_id, 'tutorpress_sale_price', floatval( $sale_price ) );
 			
 			if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
-				error_log( '[TP-PMPRO] stored_sale_price_meta level_id=' . $level_id . ' sale_price=' . $sale_price_meta );
+				error_log( '[TP-PMPRO] stored_sale_price_meta level_id=' . $level_id . ' sale_price=' . floatval( $sale_price ) );
 			}
 		}
 		
