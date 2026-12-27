@@ -137,6 +137,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 		add_filter( 'bulk_actions-edit-course-bundle', array( $this, 'add_reconcile_bulk_action' ) );
 		add_action( 'handle_bulk_actions-edit-course-bundle', array( $this, 'handle_reconcile_bulk_action' ), 10, 3 );
 
+		// Edit Level price copy, after our own level settings listener on this hook
+		add_action( 'pmpro_save_membership_level', array( $this, 'copy_edit_level_price' ), 20 );
+
 		// PMPro admin direct-delete cleanup
 		add_action( 'pmpro_delete_membership_level', array( $this, 'cleanup_deleted_pmpro_level_meta' ), 10, 1 );
 
@@ -2129,6 +2132,48 @@ if ( ! defined( 'ABSPATH' ) ) {
 		
 		// Drop the object's level group when it has no levels left.
 		self::delete_course_level_group_if_empty( $post_id );
+	}
+
+	/**
+	 * Copy a one-time level's price from PMPro's Edit Level to its course or bundle, so the next save keeps it.
+	 *
+	 * Copies only from the level that reconcile prices. It reads the stored level row, never the request, so
+	 * after a failed PMPro save it copies the earlier price.
+	 *
+	 * @param int $level_id Saved PMPro level ID.
+	 * @return void
+	 */
+	public function copy_edit_level_price( $level_id ) {
+		global $wpdb;
+		$level_id = absint( $level_id );
+		$levelmeta = $wpdb->pmpro_membership_levelmeta;
+		try {
+			$wpdb->last_error = '';
+			$owners = $wpdb->get_col( $wpdb->prepare( "SELECT meta_value FROM {$levelmeta} WHERE pmpro_membership_level_id = %d
+				AND meta_key IN ( 'tutorpress_course_id', 'tutorpress_bundle_id' ) AND meta_value > 0", $level_id ) );
+			if ( '' !== (string) $wpdb->last_error ) { throw new PMPro_Level_Resolution_Failure(); }
+			if ( 1 !== count( $owners ) ) { return; }
+			$object_id = (int) $owners[0];
+			$resolved = PMPro_Level_Resolver::resolve( $object_id, false, new PMPro_Level_Resolution_Operation( $object_id ) );
+			$live = array_filter( PMPro_Level_Sale_Rule::in_extras_order( $resolved, 'one_time' ), function ( $id ) use ( $resolved ) {
+				return in_array( (string) $resolved['rows'][ $id ]['marker'], array( '', 'unpublish' ), true );
+			} );
+			if ( reset( $live ) !== $level_id ) { return; }
+			$wpdb->last_error = '';
+			$row = $wpdb->get_row( $wpdb->prepare( "SELECT initial_payment AS price,
+				( SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = 'tutor_course_price' ORDER BY meta_id LIMIT 1 ) AS stored,
+				( SELECT meta_value FROM {$levelmeta} WHERE pmpro_membership_level_id = %d AND meta_key = 'tutorpress_regular_price' ORDER BY meta_id LIMIT 1 ) AS total
+				FROM {$wpdb->pmpro_membership_levels} WHERE id = %d AND billing_amount = 0 AND cycle_number = 0", $object_id, $level_id, $level_id ), ARRAY_A );
+			if ( '' !== (string) $wpdb->last_error ) { throw new PMPro_Level_Resolution_Failure(); }
+			if ( ! $row ) { return; }
+			$is_price = fn( $value ) => null !== $value && sprintf( '%.6F', $value ) === sprintf( '%.6F', $row['price'] );
+			// A bundle without its own price sells at its course total. Keep it that way when the price is still that total.
+			$follows_total = 'course-bundle' === get_post_type( $object_id ) && (float) $row['stored'] <= 0 && $is_price( $row['total'] );
+			if ( $follows_total || $is_price( $row['stored'] ) ) { return; }
+			if ( ! update_post_meta( $object_id, 'tutor_course_price', (float) $row['price'] ) ) { throw new PMPro_Level_Resolution_Failure(); }
+		} catch ( PMPro_Level_Resolution_Failure $e ) {
+			error_log( '[TP-PMPRO] copy_edit_level_price failed level=' . $level_id );
+		}
 	}
 
 	/**
