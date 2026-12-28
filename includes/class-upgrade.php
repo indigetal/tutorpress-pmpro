@@ -19,11 +19,14 @@ class Upgrade {
 	/**
 	 * Run each update numbered above the stored database version, in ascending order.
 	 *
-	 * Reads and writes tutorpress_pmpro_db_version with get_option and update_option, after each update.
+	 * Stores tutorpress_pmpro_db_version after each update, then reads it back from the options table, because
+	 * update_option also returns false when another request already stored the number.
+	 * An error is logged and ends the run, so the next load continues from the stored version.
 	 *
 	 * @return void
 	 */
 	public static function maybe_upgrade() {
+		global $wpdb;
 		$version = (int) get_option( 'tutorpress_pmpro_db_version', 0 );
 		$updates = self::db_updates();
 		ksort( $updates, SORT_NUMERIC );
@@ -32,8 +35,19 @@ class Upgrade {
 			if ( $number <= $version ) {
 				continue;
 			}
-			call_user_func( $update );
-			update_option( 'tutorpress_pmpro_db_version', $number );
+			try {
+				call_user_func( $update );
+				update_option( 'tutorpress_pmpro_db_version', $number );
+				self::run_query(
+					$wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", 'tutorpress_pmpro_db_version' )
+				);
+				if ( (int) $wpdb->get_var() < $number ) {
+					throw new \RuntimeException( 'The database version was not stored.' );
+				}
+			} catch ( \Throwable $error ) {
+				error_log( '[TP-PMPRO] Database update ' . $number . ' failed: ' . $error->getMessage() );
+				return;
+			}
 			$version = $number;
 		}
 	}
@@ -44,7 +58,26 @@ class Upgrade {
 	 * @return array<int, callable>
 	 */
 	private static function db_updates() {
-		return array( 1 => array( self::class, 'update_1_0_8_level_data' ) );
+		return array(
+			1 => array( self::class, 'update_1_0_8_level_data' ),
+			2 => array( self::class, 'update_1_0_9_level_data' ),
+		);
+	}
+
+	/**
+	 * Runs one SQL statement and throws if it failed, so that the update runs again on the next load.
+	 *
+	 * After a SELECT, call get_var or get_col without a query to read the result. With a query, they hide a failure.
+	 *
+	 * @param string $sql Prepared or fixed SQL.
+	 * @return void
+	 * @throws \RuntimeException When the statement failed.
+	 */
+	private static function run_query( $sql ) {
+		global $wpdb;
+		if ( false === $wpdb->query( $sql ) ) {
+			throw new \RuntimeException( 'A database query failed. ' . $wpdb->last_error );
+		}
 	}
 
 	/**
@@ -82,6 +115,79 @@ class Upgrade {
 					PMPro_Level_Sale_Rule::set_marker( $level_id, 'unpublish' );
 				}
 			}
+		}
+	}
+
+	/**
+	 * Deletes duplicate level group rows. The lowest id of each level and group pair stays.
+	 * Also deletes group rows whose level no longer exists, old copies of a bundle's price and course total,
+	 * and the stored sale price of a bundle level that bills once, which sells at initial_payment.
+	 * That level's tutorpress_regular_price is its course total and stays. On every other level that a course
+	 * or bundle owns, it is an old copy of the price and is deleted, so PMPro's price is used.
+	 * Exception: a level that bills once and whose price in PMPro is its stored sale price keeps a higher copy,
+	 * because only the copy holds the regular price.
+	 * On every level that a course or bundle owns, also deletes the sale keys without the tutorpress_ prefix.
+	 * Their values are never copied, because that could bring back a sale that has ended.
+	 * Safe to run again.
+	 *
+	 * @return void
+	 * @throws \RuntimeException When a query failed.
+	 */
+	private static function update_1_0_9_level_data() {
+		global $wpdb;
+		$groups = $wpdb->pmpro_membership_levels_groups;
+		self::run_query(
+			"DELETE extra FROM {$groups} extra
+			INNER JOIN {$groups} kept ON kept.level = extra.level AND kept.`group` = extra.`group` AND kept.id < extra.id"
+		);
+		self::run_query(
+			"DELETE orphan FROM {$groups} orphan
+			LEFT JOIN {$wpdb->pmpro_membership_levels} existing ON existing.id = orphan.level WHERE existing.id IS NULL"
+		);
+		$unprefixed = array( 'sale_price', 'sale_price_from', 'sale_price_to' );
+		self::run_query(
+			$wpdb->prepare(
+				"SELECT DISTINCT pmpro_membership_level_id FROM {$wpdb->pmpro_membership_levelmeta} WHERE meta_key IN ( %s, %s, %s, %s, %s, %s, %s )",
+				array_merge( array( 'tutorpress_bundle_price', 'tutorpress_bundle_total_value', 'tutorpress_sale_price', 'tutorpress_regular_price' ), $unprefixed )
+			)
+		);
+		foreach ( array_map( 'absint', $wpdb->get_col() ) as $level_id ) {
+			$keys = array( 'tutorpress_bundle_price', 'tutorpress_bundle_total_value' );
+			self::run_query(
+				$wpdb->prepare( "SELECT meta_key, meta_value FROM {$wpdb->pmpro_membership_levelmeta} WHERE pmpro_membership_level_id = %d ORDER BY meta_id DESC", $level_id )
+			);
+			// Where a key has several rows, the lowest meta_id wins and is unserialized, as in the metadata API.
+			$meta = array_combine( $wpdb->get_col( null, 0 ), $wpdb->get_col( null, 1 ) );
+			$value = fn( $key ) => maybe_unserialize( $meta[ $key ] ?? '' );
+			$course = (int) $value( 'tutorpress_course_id' ) > 0;
+			$bundle = (int) $value( 'tutorpress_bundle_id' ) > 0;
+			if ( $course || $bundle ) {
+				$keys = array_merge( $keys, $unprefixed );
+				self::run_query(
+					$wpdb->prepare(
+						"SELECT billing_amount = 0 AND cycle_number = 0 AS bills_once,
+						initial_payment > 0 AND initial_payment = CAST( %s AS DECIMAL(65,30) )
+						AND initial_payment < CAST( %s AS DECIMAL(65,30) ) AS copy_held
+						FROM {$wpdb->pmpro_membership_levels} WHERE id = %d",
+						array( $value( 'tutorpress_sale_price' ), $value( 'tutorpress_regular_price' ), $level_id )
+					)
+				);
+				$once = '1' === $wpdb->get_var( null, 0 ); // Also false when the level's row is missing.
+				if ( $once && $bundle && ! $course ) {
+					$keys[] = 'tutorpress_sale_price';
+				} elseif ( ! $once || '1' !== $wpdb->get_var( null, 1 ) ) {
+					$keys[] = 'tutorpress_regular_price';
+				}
+			}
+			$in = implode( ', ', array_fill( 0, count( $keys ), '%s' ) );
+			self::run_query(
+				$wpdb->prepare(
+					"DELETE FROM {$wpdb->pmpro_membership_levelmeta}
+					WHERE pmpro_membership_level_id = %d AND CAST( meta_key AS BINARY ) IN ( {$in} )",
+					array_merge( array( $level_id ), $keys )
+				)
+			);
+			wp_cache_delete( $level_id, 'pmpro_membership_level_meta' );
 		}
 	}
 }

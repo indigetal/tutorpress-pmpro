@@ -4,23 +4,12 @@
  *
  * @package TutorPress_PMPro
  */
-require_once __DIR__ . '/wp4-helpers.php';
+require_once __DIR__ . '/wp4-helpers-upgrade.php';
 $tutorpress_pmpro_lds_failed = false;
-$saved = null;
-$restored = function () use ( &$saved ) {
-	wp_cache_flush(); $k = 'tutorpress_pmpro_db_version';
-	if ( get_option( $k ) === $saved ) { return true; }
-	false === $saved ? delete_option( $k ) : update_option( $k, $saved );
-	return false;
-};
 try {
 	tutorpress_pmpro_lds_require_local_site();
-	global $wpdb; $saved = get_option( 'tutorpress_pmpro_db_version' );
-	$names = array( $wpdb->options, $wpdb->posts, $wpdb->postmeta, $wpdb->pmpro_membership_levels );
-	$names = "'" . implode( "','", array_merge( $names, array( $wpdb->pmpro_membership_levelmeta ) ) ) . "'";
-	$inno = $wpdb->get_var( 'SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()'
-		. " AND ENGINE = 'InnoDB' AND TABLE_NAME IN ($names)" );
-	if ( wp_using_ext_object_cache() || '5' !== (string) $inno ) { throw new Exception( 'needs InnoDB' ); }
+	global $wpdb;
+	tpwp4_upgrade_preflight();
 	$base = tpwp4_base(); $c = $base + 1; $o = $base + 40; $a = $base + 41;
 	tpwp4_post( $c, 'courses', 'draft', 'one_time' ); tpwp4_level( $a, 0, 0, 0, '' ); tpwp4_page( $a, $c );
 	$own = function ( $l, $bill, $marker, $post ) {
@@ -37,7 +26,7 @@ try {
 	$row = fn() => $wpdb->get_results( "SELECT * FROM {$wpdb->pmpro_memberships_users} WHERE user_id = $u" );
 	$before = $row(); $up = array( \TUTORPRESS_PMPRO\Upgrade::class, 'maybe_upgrade' );
 	$ver = fn() => (int) get_option( 'tutorpress_pmpro_db_version', 0 );
-	$wpdb->query( 'START TRANSACTION' ); update_option( 'tutorpress_pmpro_db_version', 0 ); $up(); $v1 = $ver();
+	tpwp4_upgrade_begin(); update_option( 'tutorpress_pmpro_db_version', 0 ); $up(); $v1 = $ver();
 	$skip = array( $mk( $r ), $mk( $p ), $mk( $m ) );
 	tutorpress_pmpro_lds_assert( array( 'retire', '', '' ) === $skip && $before == $row(), 'step1-skip' );
 	$marks = array( $mk( $o ), $mk( $a ) ); $in = implode( ',', array( $o, $a, $r, $p, $m ) );
@@ -47,23 +36,24 @@ try {
 	$first = $snap(); $rk = '_tutorpress_pmpro_level_removal_state';
 	update_post_meta( $c, $rk, 'x' ); $up(); $gate = 'x' === get_post_meta( $c, $rk, true );
 	update_option( 'tutorpress_pmpro_db_version', 0 ); $up();
-	$again = '' === get_post_meta( $c, $rk, true ) && $first == $snap() && 1 === $ver();
-	tutorpress_pmpro_lds_assert( 1 === $v1 && $gate && $again, 'step1-rerun' );
+	$again = '' === get_post_meta( $c, $rk, true ) && $first == $snap() && $v1 === $ver();
+	tutorpress_pmpro_lds_assert( $v1 >= 1 && $gate && $again, 'step1-rerun' );
 	$wpdb->update( $wpdb->posts, array( 'post_status' => 'publish' ), array( 'ID' => $c ) ); clean_post_cache( $c );
 	\TUTORPRESS_PMPRO\PMPro_Level_Sale_Rule::on_publish( $c );
 	$on = $wpdb->get_col( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE id IN ($o, $a) AND allow_signups = 1" );
 	$done = array( 'unpublish', 'unpublish' ) === $marks && 2 === count( $on );
 	tutorpress_pmpro_lds_assert( $done && array( '', '' ) === array( $mk( $o ), $mk( $a ) ), 'step1-mark' );
 	tutorpress_pmpro_lds_assert( array() === $GLOBALS['tpwp4']['http'], 'no-http' );
-	$open = '1' === (string) $wpdb->get_var( 'SELECT @@session.in_transaction' ); $wpdb->query( 'ROLLBACK' );
-	if ( ! $open || ! $restored() ) { throw new Exception( 'not rolled back' ); }
+	tpwp4_upgrade_close();
 	tutorpress_pmpro_lds_pass( 'wp4-upgrade' );
 } catch ( Throwable $ex ) {
 	fwrite( STDERR, $ex->getMessage() . ' ' . $ex->getFile() . ':' . $ex->getLine() . "\n" );
 	$tutorpress_pmpro_lds_failed = true;
 } finally {
+	try { tpwp4_upgrade_close(); } catch ( Throwable $ex ) {
+		fwrite( STDERR, $ex->getMessage() . "\n" ); $tutorpress_pmpro_lds_failed = true;
+	}
 	tpwp4_cleanup();
-	if ( null !== $saved && ! $restored() ) { $tutorpress_pmpro_lds_failed = true; }
 }
 if ( $tutorpress_pmpro_lds_failed ) {
 	exit( 1 );
