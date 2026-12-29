@@ -265,81 +265,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 	}
 
 	/**
-	 * Ensure bundles are included in the admin course list query args.
-	 * This filter mirrors TutorPro\CourseBundle\Backend\BundleList::add_bundle_list
-	 * and adds the `course-bundle` post type into the admin listing when needed.
-	 *
-	 * @param array  $args
-	 * @param int    $user_id
-	 * @param string $status
-	 * @param bool   $all_post_types
-	 * @return array
-	 */
-	public function allow_bundles_in_admin_course_list( $args, $user_id, $status, $all_post_types ) {
-		// Only run on Tutor admin page
-		if ( ! function_exists( 'Input' ) ) {
-			return $args;
-		}
-
-		$post_type = \TUTOR\Input::get( 'post-type', '' );
-
-		// If the current post_type is tutor course post type, leave args alone.
-		if ( function_exists( 'tutor' ) && tutor()->course_post_type === $post_type ) {
-			return $args;
-		}
-
-		// Add bundle post type into the query args
-		if ( isset( $args['post_type'] ) ) {
-			if ( ! $all_post_types && 'course-bundle' === $post_type ) {
-				$args['post_type'] = 'course-bundle';
-			} else {
-				$args['post_type'] = array( $args['post_type'], 'course-bundle' );
-			}
-		}
-
-		return $args;
-	}
-
-	/**
-	 * Intercept monetize_by option to allow Course Bundle when PMPro is selected.
-	 *
-	 * @param mixed  $value  Option value.
-	 * @param string $key    Option key.
-	 * @return mixed
-	 */
-	public function intercept_monetize_by_for_course_bundle( $value, $key ) {
-		// Prevent infinite recursion
-		if ( $this->recursion_guard ) {
-			return $value;
-		}
-
-		// Only intercept the monetize_by option.
-		if ( 'monetize_by' !== $key ) {
-			return $value;
-		}
-
-		// Only proceed if PMPro is present and selected.
-		if ( ! function_exists( 'tutor_utils' ) || ! tutor_utils()->has_pmpro() ) {
-			return $value;
-		}
-
-		if ( 'pmpro' !== $value ) {
-			return $value;
-		}
-
-		// Check if we're in a Course Bundle context by looking at the call stack.
-		$backtrace = debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 15 );
-		foreach ( $backtrace as $frame ) {
-			if ( isset( $frame['class'] ) && false !== strpos( $frame['class'], 'CourseBundle' ) ) {
-				return 'tutor';
-			}
-		}
-
-		return $value;
-	}
-
-
-	/**
 	 * Force load Course Bundle addon functionality when PMPro is selected.
 	 * 
 	 * The Course Bundle addon has monetization checks that prevent it from loading
@@ -488,35 +413,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 
 		return $is_valid_type;
-	}
-
-	/**
-	 * Ensure bundle post type is properly set when PMPro is selected.
-	 *
-	 * @param string $post_type The bundle post type.
-	 * @return string
-	 */
-	public function ensure_bundle_post_type_for_pmpro( $post_type ) {
-		// Prefer core monetization helper, fall back to tutor_utils() and raw DB read
-		if ( function_exists( 'tutorpress_monetization' ) ) {
-			if ( ! tutorpress_monetization()->is_pmpro() ) {
-				return $post_type;
-			}
-		} else {
-			if ( ! function_exists( 'tutor_utils' ) || ! tutor_utils()->has_pmpro() ) {
-				return $post_type;
-			}
-			$this->recursion_guard = true;
-			$options = get_option( 'tutor_option', array() );
-			$monetize_by = isset( $options['monetize_by'] ) ? $options['monetize_by'] : '';
-			$this->recursion_guard = false;
-			if ( 'pmpro' !== $monetize_by ) {
-				return $post_type;
-			}
-		}
-
-		// Ensure it's always 'course-bundle' when PMPro is active
-		return 'course-bundle';
 	}
 
 	/**
