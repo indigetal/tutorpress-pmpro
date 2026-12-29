@@ -228,30 +228,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @return array
 	 */
 	public function allow_course_bundle_for_pmpro( $addons ) {
-		if ( ! function_exists( 'tutor_utils' ) ) {
-			return $addons;
-		}
-
-		// Prefer centralized core monetization helper when available; fall back to tutor_utils
-		if ( function_exists( 'tutorpress_monetization' ) ) {
-			if ( ! tutorpress_monetization()->is_pmpro() ) {
-				return $addons;
-			}
-		} else {
-			// Only proceed when PMPro plugin is present.
-			if ( ! tutor_utils()->has_pmpro() ) {
-				return $addons;
-			}
-			// Fallback: raw DB read under guard
-			$this->recursion_guard = true;
-			$options = get_option( 'tutor_option', array() );
-			$monetize_by = isset( $options['monetize_by'] ) ? $options['monetize_by'] : '';
-			$this->recursion_guard = false;
-			if ( 'pmpro' !== $monetize_by ) {
-				return $addons;
-			}
-		}
-
 		foreach ( $addons as $key => $addon ) {
 			$is_course_bundle = ( isset( $addon['name'] ) && 'Course Bundle' === $addon['name'] ) || ( isset( $addon['path'] ) && false !== strpos( $addon['path'], 'course-bundle' ) );
 			if ( $is_course_bundle ) {
@@ -274,21 +250,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @return void
 	 */
 	public function force_load_course_bundle_for_pmpro() {
-		// Only proceed if PMPro is present and selected.
-		if ( ! function_exists( 'tutor_utils' ) || ! tutor_utils()->has_pmpro() ) {
-			return;
-		}
-
-		// Set recursion guard and get monetize_by directly from database to avoid filter loops
-		$this->recursion_guard = true;
-		$options = get_option( 'tutor_option', array() );
-		$monetize_by = isset( $options['monetize_by'] ) ? $options['monetize_by'] : '';
-		$this->recursion_guard = false;
-
-		if ( 'pmpro' !== $monetize_by ) {
-			return;
-		}
-
 		// Check if Course Bundle is enabled in addon settings.
 		$course_bundle_basename = 'tutor-pro/addons/course-bundle/course-bundle.php';
 		if ( ! tutor_utils()->is_addon_enabled( $course_bundle_basename ) ) {
@@ -388,25 +349,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @return bool
 	 */
 	public function allow_bundle_post_type( $is_valid_type, $post_type ) {
-		// Prefer core monetization helper, fall back to tutor_utils() and raw DB read
-		if ( function_exists( 'tutorpress_monetization' ) ) {
-			if ( ! tutorpress_monetization()->is_pmpro() ) {
-				return $is_valid_type;
-			}
-		} else {
-			if ( ! function_exists( 'tutor_utils' ) || ! tutor_utils()->has_pmpro() ) {
-				return $is_valid_type;
-			}
-			// Fallback: raw option read under guard to avoid filter recursion
-			$this->recursion_guard = true;
-			$options = get_option( 'tutor_option', array() );
-			$monetize_by = isset( $options['monetize_by'] ) ? $options['monetize_by'] : '';
-			$this->recursion_guard = false;
-			if ( 'pmpro' !== $monetize_by ) {
-				return $is_valid_type;
-			}
-		}
-
 		// Allow course-bundle post type.
 		if ( 'course-bundle' === $post_type ) {
 			return true;
@@ -438,29 +380,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 			return $pre_option;
 		}
 
-		// Prefer core monetization helper, fall back to tutor_utils() and raw DB read
-		if ( function_exists( 'tutorpress_monetization' ) ) {
-			if ( ! tutorpress_monetization()->is_pmpro() ) {
-				return $pre_option;
-			}
-		} else {
-			if ( ! function_exists( 'tutor_utils' ) || ! tutor_utils()->has_pmpro() ) {
-				return $pre_option;
-			}
-			// Fallback: raw option read under guard
-			$this->recursion_guard = true;
-			$options = get_option( 'tutor_option', array() );
-			$monetize_by = isset( $options['monetize_by'] ) ? $options['monetize_by'] : '';
-			$this->recursion_guard = false;
-			if ( 'pmpro' !== $monetize_by ) {
-				return $pre_option;
-			}
-		}
-
-		if ( ! isset( $options ) ) {
-			$this->recursion_guard = true;
-			$options = get_option( 'tutor_option', array() );
-			$this->recursion_guard = false;
+		// Read the stored options with the guard set, so this read can't re-enter the intercept.
+		$this->recursion_guard = true;
+		$options = get_option( 'tutor_option', array() );
+		$this->recursion_guard = false;
+		if ( 'pmpro' !== ( $options['monetize_by'] ?? '' ) ) {
+			return $pre_option;
 		}
 
 		// Check if we're in Course Bundle context
