@@ -70,18 +70,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 			return;
 		}
 
-        // Adding monetization options to core.
+        // Offer PMPro as a monetization choice, whichever engine is selected.
         add_filter( 'tutor_monetization_options', array( $this, 'tutor_monetization_options' ) );
 
-		// Also register our addon/option shims early so they exist when Tutor Pro
-		// builds its addons list and performs runtime monetization checks.
-		add_filter( 'tutor_addons_lists_config', array( $this, 'allow_course_bundle_for_pmpro' ), 20 );
-		add_filter( 'tutor_get_option', array( $this, 'intercept_monetize_by_for_course_bundle' ), 10, 2 );
+		// Load everything else only when PMPro is active and selected for monetization.
+		if ( ! tutor_utils()->has_pmpro( true ) ) {
+			return;
+		}
 
-		// Ensure bundles appear in the Tutor admin course list even if our
-		// Course Bundle addon filters didn't register in time. This mirrors
-		// Tutor Pro's BundleList::add_bundle_list behaviour.
-		add_filter( 'tutor_admin_course_list', array( $this, 'allow_bundles_in_admin_course_list' ), 10, 4 );
+		// Clear the Course Bundle addon's monetization requirement in Tutor's addons list.
+		add_filter( 'tutor_addons_lists_config', array( $this, 'allow_course_bundle_for_pmpro' ), 20 );
 
 		// Force load Course Bundle addon classes when PMPro is selected so the addon
 		// functionality works even though the monetization check would normally block it.
@@ -89,24 +87,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		// Ensure course-bundle post type is recognized as valid by Tutor.
 		add_filter( 'tutor_check_course_post_type', array( $this, 'allow_bundle_post_type' ), 10, 2 );
-		
-		// Ensure tutor_bundle_post_type filter returns course-bundle when PMPro is selected
-		add_filter( 'tutor_bundle_post_type', array( $this, 'ensure_bundle_post_type_for_pmpro' ), 10, 1 );
 
-		// Override is_monetize_by_tutor() for Course Bundle contexts on every page load.
+		// Override is_monetize_by_tutor() for Course Bundle contexts.
 		add_filter( 'pre_option_tutor_option', array( $this, 'intercept_tutor_utils_for_course_bundle' ), 10, 2 );
-
-        // Prefer centralized core monetization helper when available; fall back to tutor_utils
-        if ( function_exists( 'tutorpress_monetization' ) ) {
-            $has_pmpro = tutorpress_monetization()->is_pmpro();
-        } else {
-            $has_pmpro = function_exists( 'tutor_utils' ) ? tutor_utils()->has_pmpro() : false;
-        }
-
-        // Only load the PMPro integration when PMPro is available.
-        if ( ! $has_pmpro ) {
-            return;
-        }
 
 		$this->path     = plugin_dir_path( TUTORPRESS_PMPRO_FILE );
 		$this->url      = plugin_dir_url( TUTORPRESS_PMPRO_FILE );
