@@ -169,20 +169,13 @@ class PaidMembershipsPro {
         // Use priority 5 to ensure hooks are registered before REST routes are processed
         add_action( 'rest_api_init', array( $this, 'init_pmpro_price_overrides' ), 5 );
 
-		if ( tutor_utils()->has_pmpro( true ) ) {
-			// Only wire PMPro behaviors when PMPro is the selected monetization engine (overridable via filter)
-			if ( ! $this->is_pmpro_enabled() ) {
-				return;
-			}
+        // Membership-Only Mode filter
+        $this->wire_membership_only_mode_filter();
 
-			// Membership-Only Mode filter
-			$this->wire_membership_only_mode_filter();
-
-			$this->enrolled_content_access = new \TUTORPRESS_PMPRO\Frontend\Enrolled_Content_Access(
-				$this->access_checker
-			);
-			$this->enrolled_content_access->register_hooks();
-        }
+        $this->enrolled_content_access = new \TUTORPRESS_PMPRO\Frontend\Enrolled_Content_Access(
+            $this->access_checker
+        );
+        $this->enrolled_content_access->register_hooks();
     }
 
     /**
@@ -203,12 +196,8 @@ class PaidMembershipsPro {
             }
         }
 
-        // Guard: PMPro must be active and selected as monetization engine
+        // Guard: PMPro must be active. Init creates this class only when PMPro is the engine, and some callbacks rely on that.
         if ( ! function_exists( 'pmpro_getAllLevels' ) ) {
-            return;
-        }
-
-        if ( ! $this->is_pmpro_enabled() ) {
             return;
         }
 
@@ -235,32 +224,6 @@ class PaidMembershipsPro {
         return \TUTORPRESS_PMPRO\Pricing\Pricing_Manager::get_pmpro_currency();
     }
 
-	/**
-	 * Determine if PMPro integration should be active based on monetization engine.
-	 * Allow override via filter 'tutorpress_pmpro_enabled'.
-	 *
-	 * @return bool
-	 */
-    public function is_pmpro_enabled() {
-        $forced = apply_filters( 'tutorpress_pmpro_enabled', null );
-        if ( is_bool( $forced ) ) {
-            return $forced;
-        }
-        // Check Tutor option directly first (most reliable on frontend)
-        if ( function_exists( 'get_tutor_option' ) ) {
-            if ( 'pmpro' === get_tutor_option( 'monetize_by' ) ) {
-                return true;
-            }
-        }
-        // Then consult centralized helper if available
-        if ( function_exists( 'tutorpress_monetization' ) ) {
-            if ( tutorpress_monetization()->is_pmpro() ) {
-                return true;
-            }
-        }
-        return false;
-	}
-
     /**
      * Wire the global tutor_membership_only_mode filter.
      * When PMPro is active, this filter returns the PMPro-local toggle value.
@@ -282,7 +245,7 @@ class PaidMembershipsPro {
      */
     public function filter_tutor_membership_only_mode() {
         // Only apply when PMPro is selected as the monetization engine
-        if ( ! $this->is_pmpro_enabled() ) {
+        if ( ! tutor_utils()->has_pmpro( true ) ) {
             // Fallback to native Tutor setting if PMPro is not active
             return (bool) tutor_utils()->get_option( 'membership_only_mode', false );
         }

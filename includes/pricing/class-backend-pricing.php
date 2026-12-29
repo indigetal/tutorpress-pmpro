@@ -93,7 +93,7 @@ class Backend_Pricing {
 		}
 
 		// Only process if PMPro is the active monetization engine
-		if ( ! $this->is_pmpro_enabled() ) {
+		if ( ! tutor_utils()->has_pmpro( true ) ) {
 			return $price;
 		}
 
@@ -282,7 +282,7 @@ class Backend_Pricing {
 	 */
 	public function inject_pmpro_mini_info( $info, $post ) {
 		// Only process if PMPro is the active monetization engine
-		if ( ! $this->is_pmpro_enabled() ) {
+		if ( ! tutor_utils()->has_pmpro( true ) ) {
 			return $info;
 		}
 
@@ -380,7 +380,7 @@ class Backend_Pricing {
 	 */
 	public function inject_pmpro_rest_price( $post ) {
 		// Only process if PMPro is the active monetization engine
-		if ( ! $this->is_pmpro_enabled() ) {
+		if ( ! tutor_utils()->has_pmpro( true ) ) {
 			return $post;
 		}
 
@@ -538,19 +538,6 @@ class Backend_Pricing {
 		return array_values( array_filter( $ids, static function ( $id ) use ( $open ) {
 			return isset( $open[ $id ] );
 		} ) );
-	}
-
-	/**
-	 * Determine if PMPro is the active monetization engine.
-	 *
-	 * @since 1.0.0
-	 * @return bool True if PMPro is enabled, false otherwise.
-	 */
-	private function is_pmpro_enabled() {
-		if ( function_exists( 'get_tutor_option' ) ) {
-			return 'pmpro' === \get_tutor_option( 'monetize_by' );
-		}
-		return false;
 	}
 }
 

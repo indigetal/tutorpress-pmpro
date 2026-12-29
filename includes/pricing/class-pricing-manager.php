@@ -44,7 +44,7 @@ class Pricing_Manager {
 		// Debug: trace pricing resolution for this course
 		self::log( '[TP-PMPRO] pricing: course_id=' . $course_id );
 
-		if ( ! self::is_pmpro_enabled() ) {
+		if ( ! tutor_utils()->has_pmpro( true ) ) {
 			return null;
 		}
 
@@ -128,26 +128,6 @@ class Pricing_Manager {
 			}
 		}
 		return $level_ids;
-	}
-
-	/**
-	 * Determine if PMPro is the active monetization engine.
-	 *
-	 * @since 1.0.0
-	 * @return bool True if PMPro is enabled, false otherwise.
-	 */
-	private static function is_pmpro_enabled() {
-		$forced = apply_filters( 'tutorpress_pmpro_enabled', null );
-		if ( is_bool( $forced ) ) {
-			return $forced;
-		}
-		if ( function_exists( 'tutorpress_monetization' ) ) {
-			return (bool) \tutorpress_monetization()->is_pmpro();
-		}
-		if ( function_exists( 'get_tutor_option' ) ) {
-			return 'pmpro' === \get_tutor_option( 'monetize_by' );
-		}
-		return false;
 	}
 
 	/**

@@ -41,15 +41,12 @@ class Admin_Notices {
 	 * @return void
 	 */
 	public function register_hooks() {
-		// Conditional hooks (only when PMPro is installed)
-		if ( tutor_utils()->has_pmpro( true ) ) {
-			// Display notices on level edit page
-			add_action( 'pmpro_membership_level_after_general_information', array( $this, 'display_course_association_notice' ), 10 );
-			add_action( 'pmpro_membership_level_after_billing_details_settings', array( $this, 'display_sale_price_notice_on_level_edit' ), 10 );
+		// Display notices on level edit page
+		add_action( 'pmpro_membership_level_after_general_information', array( $this, 'display_course_association_notice' ), 10 );
+		add_action( 'pmpro_membership_level_after_billing_details_settings', array( $this, 'display_sale_price_notice_on_level_edit' ), 10 );
 
-			// Display warning on bundle edit screen when bundle has no price / no PMPro levels
-			add_action( 'admin_notices', array( $this, 'display_bundle_zero_price_notice' ), 10 );
-		}
+		// Display warning on bundle edit screen when bundle has no price / no PMPro levels
+		add_action( 'admin_notices', array( $this, 'display_bundle_zero_price_notice' ), 10 );
 	}
 
 	/**

@@ -35,8 +35,7 @@ class Pricing_Display {
 	/**
 	 * Reference to PaidMembershipsPro for utility methods.
 	 *
-	 * Used to call methods not yet extracted (is_pmpro_enabled, etc.)
-	 * Will be removed as we continue extracting methods in future phases.
+	 * Used for PMPro's currency settings (get_pmpro_currency).
 	 *
 	 * @since 1.0.0
 	 * @var \TUTORPRESS_PMPRO\PaidMembershipsPro
@@ -159,7 +158,7 @@ class Pricing_Display {
 			return $is_purchasable;
 		}
 
-		if ( ! $this->pmpro->is_pmpro_enabled() ) {
+		if ( ! tutor_utils()->has_pmpro( true ) ) {
 			return $is_purchasable;
 		}
 
@@ -295,7 +294,7 @@ class Pricing_Display {
 	 * @return string Modified selling method ('tutor' when PMPro is enabled).
 	 */
 	public function filter_course_sell_by( $sell_by ) {
-		if ( ! $this->pmpro->is_pmpro_enabled() ) {
+		if ( ! tutor_utils()->has_pmpro( true ) ) {
 			return $sell_by;
 		}
 		// For PMPro engine, use Tutor monetization wrappers in loops so
@@ -316,7 +315,7 @@ class Pricing_Display {
 	 * @return string Modified HTML output.
 	 */
 	public function filter_course_loop_price_pmpro( $html, $course_id ) {
-		if ( ! $this->pmpro->is_pmpro_enabled() ) {
+		if ( ! tutor_utils()->has_pmpro( true ) ) {
 			return $html;
 		}
 
@@ -653,7 +652,7 @@ class Pricing_Display {
 		if ( ! $course_id ) {
 			return $price;
 		}
-		if ( ! $this->pmpro->is_pmpro_enabled() ) {
+		if ( ! tutor_utils()->has_pmpro( true ) ) {
 			return $price;
 		}
 
@@ -771,7 +770,7 @@ class Pricing_Display {
 	 */
 	public function filter_bundle_course_price( $price, $course_id, $regular_price, $sale_price, $price_type ) {
 		// Guard: PMPro must be enabled
-		if ( ! $this->pmpro->is_pmpro_enabled() ) {
+		if ( ! tutor_utils()->has_pmpro( true ) ) {
 			return $price;
 		}
 
@@ -1150,7 +1149,7 @@ class Pricing_Display {
 	 * @return string Empty string if PMPro monetization, original HTML otherwise.
 	 */
 	public function tutor_course_price( $html ) {
-		return 'pmpro' === get_tutor_option( 'monetize_by' ) ? '' : $html;
+		return tutor_utils()->has_pmpro( true ) ? '' : $html;
 	}
 
 	/**
@@ -1166,8 +1165,7 @@ class Pricing_Display {
 	 * @return string Modified validity text based on membership.
 	 */
 	public function filter_expire_time( $validity, $course_id ) {
-		$monetize_by = tutor_utils()->get_option( 'monetize_by' );
-		if ( 'pmpro' !== $monetize_by ) {
+		if ( ! tutor_utils()->has_pmpro( true ) ) {
 			return $validity;
 		}
 		$user_id = get_current_user_id();

@@ -68,7 +68,7 @@ class Pmpro_Orders_Integration {
 		}
 
 		// If PMPro is not enabled, load Tutor's default template
-		if ( ! $this->is_pmpro_enabled() ) {
+		if ( ! tutor_utils()->has_pmpro( true ) ) {
 			return $should_load;
 		}
 
@@ -166,22 +166,6 @@ class Pmpro_Orders_Integration {
 		</div>
 		<?php
 		return ob_get_clean();
-	}
-
-	/**
-	 * Determine if PMPro is the active monetization engine.
-	 *
-	 * Checks if PMPro is the selected monetization option in Tutor LMS settings.
-	 * This ensures we only integrate PMPro orders when it's actively being used.
-	 *
-	 * @since 1.0.0
-	 * @return bool True if PMPro is the active monetization engine, false otherwise.
-	 */
-	private function is_pmpro_enabled() {
-		if ( function_exists( 'get_tutor_option' ) ) {
-			return 'pmpro' === get_tutor_option( 'monetize_by' );
-		}
-		return false;
 	}
 }
 

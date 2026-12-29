@@ -51,25 +51,16 @@ class Level_Settings {
 		// Tutor LMS options hook (always registered)
 		add_filter( 'tutor/options/attr', array( $this, 'add_options' ) );
 
-		// Conditional hooks (only when PMPro is active monetization method)
-		if ( tutor_utils()->has_pmpro( true ) ) {
-			// Check if PMPro is the selected monetization engine
-			$monetize_by = get_tutor_option( 'monetize_by' );
-			if ( 'pmpro' !== $monetize_by ) {
-				return;
-			}
+		// Remove Tutor's price column from courses list table
+		add_filter( 'manage_' . tutor()->course_post_type . '_posts_columns', array( $this, 'remove_price_column' ), 11, 1 );
 
-			// Remove Tutor's price column from courses list table
-			add_filter( 'manage_' . tutor()->course_post_type . '_posts_columns', array( $this, 'remove_price_column' ), 11, 1 );
+		// Add custom columns to PMPro levels table
+		add_action( 'pmpro_membership_levels_table_extra_cols_header', array( $this, 'level_category_list' ) );
+		add_action( 'pmpro_membership_levels_table_extra_cols_body', array( $this, 'level_category_list_body' ) );
+		add_filter( 'pmpro_membership_levels_table', array( $this, 'outstanding_cat_notice' ) );
 
-			// Add custom columns to PMPro levels table
-			add_action( 'pmpro_membership_levels_table_extra_cols_header', array( $this, 'level_category_list' ) );
-			add_action( 'pmpro_membership_levels_table_extra_cols_body', array( $this, 'level_category_list_body' ) );
-			add_filter( 'pmpro_membership_levels_table', array( $this, 'outstanding_cat_notice' ) );
-
-			// Enqueue admin styles
-			add_action( 'admin_enqueue_scripts', array( $this, 'admin_script' ) );
-		}
+		// Enqueue admin styles
+		add_action( 'admin_enqueue_scripts', array( $this, 'admin_script' ) );
 	}
 
 	/**
