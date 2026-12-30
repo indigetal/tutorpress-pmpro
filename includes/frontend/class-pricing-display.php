@@ -1158,6 +1158,7 @@ class Pricing_Display {
 	 * Replaces default Tutor validity with membership-based expiration periods.
 	 * Shows "Membership Wise" for non-enrolled users, or the actual level's
 	 * expiration/cycle period for enrolled users.
+	 * An enrolled member's own end date, when set, is shown instead of that period.
 	 *
 	 * @since 1.0.0
 	 * @param string $validity   The default validity text.
@@ -1200,6 +1201,12 @@ class Pricing_Display {
 						$user_has_level = $user_levels[ $key ];
 					}
 				}
+			}
+
+			// Return the end date here: on PHP 7.4 the closing 0 == $validity check would read it as "Lifetime".
+			$end_date = pmpro_get_membership_expiration_text( $user_has_level ?? $user_levels[0] ?? null, $user_id, '' );
+			if ( ! empty( $end_date ) ) {
+				return $end_date;
 			}
 
 			// If user has a matching level, use its expiration

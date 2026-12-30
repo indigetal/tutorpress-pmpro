@@ -23,3 +23,4 @@ Integrate Paid Memberships Pro with Tutor LMS via the TutorPress addon.
 * Switching a course's or bundle's selling option keeps existing members' access and billing, and switching back puts those plans on sale again.
 * After updating, plans that are off sale on unpublished courses and bundles go back on sale when the course or bundle is published, as they did in 1.0.8.
 * On MySQL databases, deleting a plan from a course's or bundle's subscription list failed with "Failed to delete PMPro level.", and switching a selling option left unused plans in place. Both now work on MySQL as well as MariaDB.
+* Subscription plans created or duplicated in the course editor before 1.0.9 have no First Recurring Payment delay of their own. After updating, check each one on its Edit Level screen in Paid Memberships Pro. From 1.0.9, the editor sets the delay for new plans, and duplicating a plan copies it.
