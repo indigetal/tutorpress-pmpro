@@ -106,6 +106,7 @@ class Pricing_Display {
 		add_filter( 'tutor/course/single/entry-box/fully_booked', array( $this, 'pmpro_pricing' ), 10, 2 );
 		add_action( 'tutor/course/single/content/before/all', array( $this, 'pmpro_pricing_single_course' ), 100, 2 );
 		add_filter( 'tutor_course_content_access', array( $this, 'filter_course_content_access' ), 10, 2 );
+		add_action( 'tutor_course/single/entry/after', array( $this, 'render_member_schedule' ) );
 
 		// Additional pricing filters
 		add_filter( 'tutor_course/single/add-to-cart', array( $this, 'tutor_course_add_to_cart' ) );
@@ -1577,6 +1578,109 @@ class Pricing_Display {
 		}
 
 		return array_values( array_diff( $level_ids, array_map( 'intval', $marked['level_ids'] ) ) );
+	}
+
+	/**
+	 * Whether a level grants a course or bundle to its members.
+	 *
+	 * Ignores whether the level is still on sale, because members keep access when it isn't.
+	 *
+	 * @since 1.0.9
+	 * @param int $level_id PMPro membership level ID.
+	 * @param int $post_id  Course or bundle post ID.
+	 * @return bool
+	 */
+	private function level_grants_post( $level_id, $post_id ) {
+		$model = get_pmpro_membership_level_meta( $level_id, 'TUTORPRESS_PMPRO_membership_model', true );
+		if ( 'full_website_membership' === $model ) {
+			return true;
+		}
+		if ( 'category_wise_membership' === $model ) {
+			// has_term() with no terms matches any categorized post, so an empty list must not reach it.
+			$term_ids = array_filter( array_map( 'absint', (array) pmpro_getMembershipCategories( $level_id ) ) );
+			return ! empty( $term_ids ) && has_term( $term_ids, 'course-category', $post_id );
+		}
+		if ( ! empty( $model ) ) {
+			return false;
+		}
+
+		// Enrollment follows the level's own course or bundle key, which can hold several values.
+		$owner_key = 'course-bundle' === get_post_type( $post_id ) ? 'tutorpress_bundle_id' : 'tutorpress_course_id';
+		$owner_ids = array_map( 'intval', (array) get_pmpro_membership_level_meta( $level_id, $owner_key, false ) );
+		return in_array( (int) $post_id, $owner_ids, true ) || $this->access_checker->level_grants_course_access( $level_id, $post_id );
+	}
+
+	/**
+	 * Get the membership dates of an enrolled member, one row per held level that grants the post.
+	 *
+	 * @since 1.0.9
+	 * @param int $post_id Course or bundle post ID.
+	 * @param int $user_id User ID.
+	 * @return array[] Rows of name, started, next_payment and expires. A missing date is an empty string.
+	 */
+	public function get_member_schedule( $post_id, $user_id ) {
+		// Tutor and PMPro read an empty id as the current post or user.
+		if ( (int) $post_id <= 0 || (int) $user_id <= 0 ) {
+			return array();
+		}
+		$is_enrolled = 'course-bundle' === get_post_type( $post_id )
+			? $this->is_user_enrolled_in_bundle( $post_id, $user_id )
+			: tutor_utils()->is_enrolled( $post_id, $user_id );
+		if ( ! $is_enrolled ) {
+			return array();
+		}
+
+		$rows = array();
+		foreach ( pmpro_getMembershipLevelsForUser( $user_id ) ?: array() as $level ) {
+			$end_time = (int) $level->enddate;
+			if ( ( 0 < $end_time && $end_time < tutor_time() ) || ! $this->level_grants_post( $level->id, $post_id ) ) {
+				continue;
+			}
+			$subscriptions = \PMPro_Subscription::get_subscriptions_for_user( $user_id, $level->id );
+			$rows[]        = array(
+				'name'         => $level->name,
+				'started'      => 0 < (int) $level->startdate ? date_i18n( get_option( 'date_format' ), (int) $level->startdate ) : '',
+				'next_payment' => $subscriptions ? (string) $subscriptions[0]->get_next_payment_date( 'date_format' ) : '',
+				'expires'      => pmpro_get_membership_expiration_text( $level, $user_id, '' ),
+			);
+		}
+		return $rows;
+	}
+
+	/**
+	 * Print the current member's membership dates in the course or bundle entry box.
+	 *
+	 * @since 1.0.9
+	 * @param int $post_id Course or bundle post ID.
+	 * @return void
+	 */
+	public function render_member_schedule( $post_id ) {
+		if ( ! tutor_utils()->has_pmpro( true ) || ! is_user_logged_in() ) {
+			return;
+		}
+		$rows = $this->get_member_schedule( $post_id, get_current_user_id() );
+		if ( empty( $rows ) ) {
+			return;
+		}
+		$labels = array(
+			'started'      => __( 'Started:', 'tutorpress-pmpro' ),
+			'next_payment' => __( 'Next payment:', 'tutorpress-pmpro' ),
+			'expires'      => __( 'Expires:', 'tutorpress-pmpro' ),
+		);
+		?>
+		<div class="tutorpress-pmpro-member-schedule tutor-fs-7 tutor-color-muted tutor-mt-20">
+			<?php foreach ( $rows as $row ) : ?>
+				<div class="tutor-mt-12">
+					<div class="tutor-fw-medium tutor-color-black"><?php echo esc_html( $row['name'] ); ?></div>
+					<?php foreach ( $labels as $key => $label ) : ?>
+						<?php if ( '' !== $row[ $key ] ) : ?>
+							<div><?php echo esc_html( $label . ' ' . $row[ $key ] ); ?></div>
+						<?php endif; ?>
+					<?php endforeach; ?>
+				</div>
+			<?php endforeach; ?>
+		</div>
+		<?php
 	}
 
 	/**

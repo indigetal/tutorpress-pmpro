@@ -317,7 +317,7 @@ class Access_Checker implements Access_Checker_Interface {
 	 * @param int $course_id Course post ID.
 	 * @return bool True if level grants course access, false otherwise.
 	 */
-	private function level_grants_course_access( $level_id, $course_id ) {
+	public function level_grants_course_access($level_id, $course_id ) {
 		global $wpdb;
 
 		// Only check course-specific association if no membership model is set
