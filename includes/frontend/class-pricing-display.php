@@ -1087,6 +1087,10 @@ class Pricing_Display {
 			$level->active_price          = $active_price['price'];
 			$level->regular_price_display = $active_price['regular_price'];
 			$level->is_on_sale            = $active_price['on_sale'];
+
+			// Attach the delay and expiration sentences
+			$level->tutorpress_delay_text      = self::get_subscription_delay_text( $level );
+			$level->tutorpress_expiration_text = pmpro_getLevelExpiration( $level );
 		}
 		unset( $level ); // Break reference
 
@@ -1104,6 +1108,37 @@ class Pricing_Display {
 		ob_start();
 		include dirname( __DIR__, 2 ) . '/views/pmpro-pricing.php';
 		return ob_get_clean();
+	}
+
+	/**
+	 * Get the sentence that says when a level's first subscription payment is due.
+	 *
+	 * Matches the delay sentence in pmpro_getLevelCost(), for levels from pmpro_getLevel().
+	 *
+	 * @since 1.0.9
+	 * @param object $level PMPro level object.
+	 * @return string Sentence with <strong> markup, or an empty string when there is no delay.
+	 */
+	public static function get_subscription_delay_text( $level ) {
+		// PMPro versions before 3.9 have no subscription delay functions.
+		if ( ! function_exists( 'pmpro_get_subscription_delay' ) || empty( $level->id ) || (float) $level->billing_amount <= 0 ) {
+			return '';
+		}
+
+		$delay = pmpro_get_subscription_delay( $level->id );
+		if ( is_numeric( $delay ) ) {
+			$days = intval( $delay );
+			/* translators: %d: the number of days until the first subscription payment. */
+			return sprintf( _n( 'Your first subscription payment will be <strong>%d day after checkout</strong>.', 'Your first subscription payment will be <strong>%d days after checkout</strong>.', $days, 'tutorpress-pmpro' ), $days );
+		}
+
+		$date = pmpro_get_subscription_delay_date( $level->id );
+		if ( empty( $date ) ) {
+			return '';
+		}
+
+		/* translators: %s: the date of the first subscription payment. */
+		return sprintf( __( 'Your first subscription payment will be on <strong>%s</strong>.', 'tutorpress-pmpro' ), date_i18n( get_option( 'date_format' ), strtotime( $date ) ) );
 	}
 
 	/**

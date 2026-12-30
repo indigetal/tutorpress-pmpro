@@ -155,6 +155,10 @@
 				</div>
 			</div>
 
+			<?php foreach ( array_filter( array( $level->tutorpress_delay_text, $level->tutorpress_expiration_text ) ) as $term_text ) : ?>
+				<div class="tutor-fs-7 tutor-color-muted tutor-mt-8"><?php echo wp_kses_post( $term_text ); ?></div>
+			<?php endforeach; ?>
+
 			<div class="tutorpress-pmpro-level-desc tutor-mt-20">
 				<div class="tutor-fs-6 tutor-color-muted tutor-mb-20"><?php echo wp_kses_post( $level->description ); ?></div>
 
