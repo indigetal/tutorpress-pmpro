@@ -458,6 +458,31 @@ if ( ! defined( 'ABSPATH' ) ) {
 	}
 
 	/**
+	 * Run a REST save's reconcile, then report once if its expiration edit isn't stored.
+	 *
+	 * With no operation the save was aborted, so nothing is reconciled. Nothing is reported here with no edit, or
+	 * when the saved post doesn't offer one-time purchase, because reconcile then removes one-time levels on purpose.
+	 */
+	private function reconcile_rest_save( int $object_id, string $reconcile, ?array $expiration, ?PMPro_Level_Resolution_Operation $operation ): void {
+		if ( $operation ) { $this->{$reconcile}( $object_id, array( 'expiration' => $expiration ), $operation ); }
+		if ( null === $expiration || ( $operation && PMPro_Level_Expiration::check( $operation ) ) ) { return; }
+		if ( ! PMPro_Level_Sale_Rule::kind_offered( $object_id, 'one_time' ) || $this->is_stored_free_bundle( $object_id ) ) { return; }
+		$option = get_post_meta( $object_id, 'tutor_course_selling_option', true );
+		$intent = array( 'selling_option' => $option, 'price_type' => get_post_meta( $object_id, '_tutor_course_price_type', true ) );
+		$this->report_reconcile_result( array( 'object_id' => $object_id, 'branch' => $option, 'intent' => $intent, 'reason' => 'dependent_write_failure', 'failed_stage' => 'expiration' ) );
+	}
+
+	/**
+	 * On a published bundle a stored 'free' wins over a paid selling option: one-time levels are removed and none is inserted.
+	 * Drafts are excluded because an autosave can store 'free' without the instructor choosing it.
+	 */
+	private function is_stored_free_bundle( int $bundle_id ): bool {
+		return 'publish' === get_post_status( $bundle_id )
+			&& in_array( get_post_meta( $bundle_id, 'tutor_course_selling_option', true ), array( 'one_time', 'both', 'all' ), true )
+			&& 'free' === get_metadata_raw( 'post', $bundle_id, '_tutor_course_price_type', true );
+	}
+
+	/**
 	 * REST entrypoint for course-level reconcile.
 	 *
 	 * @param WP_Post         $post
@@ -470,7 +495,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		$this->reconcile_written[ $course_id ] = true;
 		$operation = $this->take_pending_operation( $course_id );
-		if ( $operation ) { $this->reconcile_course_levels( $course_id, array(), $operation ); }
+		$this->reconcile_rest_save( $course_id, 'reconcile_course_levels', null, $operation );
 	}
 
 	/**
@@ -535,7 +560,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$this->reconcile_written[ $bundle_id ] = true;
 
 		$operation = $this->take_pending_operation( $bundle_id );
-		if ( $operation ) { $this->reconcile_bundle_levels( $bundle_id, array(), $operation ); }
+		$this->reconcile_rest_save( $bundle_id, 'reconcile_bundle_levels', null, $operation );
 	}
 
 	/**
@@ -780,12 +805,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 			
 		// Branch handling: free / membership / subscription / one_time / both / all
 		// A paid selling option wins over a course total of 0 and over a missing price type, which reads as 'free'.
-		// On a published bundle a stored 'free' wins instead: one-time levels are removed and none is inserted.
-		// Drafts are excluded because an autosave can store 'free' without the instructor choosing it.
 		$is_paid_selling_option = in_array( $selling_option, array( 'subscription', 'one_time', 'both', 'all' ), true );
-		$is_stored_free = 'publish' === get_post_status( $bundle_id )
-			&& in_array( $selling_option, array( 'one_time', 'both', 'all' ), true )
-			&& 'free' === get_metadata_raw( 'post', $bundle_id, '_tutor_course_price_type', true );
+		$is_stored_free = $this->is_stored_free_bundle( $bundle_id );
 		if ( $is_stored_free || ( '' !== $selling_option && ( 'free' === $price_type || $regular_price <= 0 ) && ! $is_paid_selling_option ) ) {
 			$free_state = $is_stored_free ? array( 'valid_ids' => $one_time_ids ) + $state : $state;
 			$this->report_reconcile_result( $op = $this->build_reconcile_result( $bundle_id, 'free', array( 'selling_option' => $selling_option, 'price_type' => $price_type ), $this->handle_free_branch( $bundle_id, $free_state ) ) ); $this->clean_up_stale_level_ids( $bundle_id, $state, $op );
@@ -1187,7 +1208,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 *     @type int[]    $unprocessed_ids    IDs not applied.
 	 *     @type string   $reason             `incomplete_discovery`, `preflight_halt`, `runtime_failure`, or `dependent_write_failure`.
 	 *     @type string   $failed_code        Guard or coordinator code.
-	 *     @type string   $failed_stage       `markers`, `course_page`, `group`, or `pricing`; only for `dependent_write_failure`.
+	 *     @type string   $failed_stage       `markers`, `course_page`, `group`, `pricing`, or `expiration`; only for `dependent_write_failure`.
 	 *     @type string[] $warnings           Warning keys.
 	 *     @type string[] $events             `skipped_non_allowed_survivor`, `non_target_extra`, `postmeta_append_ambiguous`.
 	 *     @type int[]    $extra_one_time_ids Extra one-time IDs; standalone log, no action.
@@ -1195,7 +1216,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * @return void
 	 */
 	private function report_reconcile_result( $op ) {
-		$op = is_array( $op ) ? $op : array(); $oid = isset( $op['object_id'] ) ? absint( $op['object_id'] ) : 0; $branch = isset( $op['branch'] ) ? sanitize_key( (string) $op['branch'] ) : ''; $intent = ( isset( $op['intent'] ) && is_array( $op['intent'] ) ) ? $op['intent'] : array(); $ids = function( $k ) use ( $op ) { return array_values( array_unique( array_filter( array_map( 'absint', (array) ( isset( $op[ $k ] ) ? $op[ $k ] : array() ) ) ) ) ); }; $allow_ev = array( 'skipped_non_allowed_survivor', 'non_target_extra', 'postmeta_append_ambiguous' ); $allow_r = array( 'incomplete_discovery', 'preflight_halt', 'runtime_failure', 'dependent_write_failure' ); $allow_s = array( 'markers', 'course_page', 'group', 'pricing' );
+		$op = is_array( $op ) ? $op : array(); $oid = isset( $op['object_id'] ) ? absint( $op['object_id'] ) : 0; $branch = isset( $op['branch'] ) ? sanitize_key( (string) $op['branch'] ) : ''; $intent = ( isset( $op['intent'] ) && is_array( $op['intent'] ) ) ? $op['intent'] : array(); $ids = function( $k ) use ( $op ) { return array_values( array_unique( array_filter( array_map( 'absint', (array) ( isset( $op[ $k ] ) ? $op[ $k ] : array() ) ) ) ) ); }; $allow_ev = array( 'skipped_non_allowed_survivor', 'non_target_extra', 'postmeta_append_ambiguous' ); $allow_r = array( 'incomplete_discovery', 'preflight_halt', 'runtime_failure', 'dependent_write_failure' ); $allow_s = array( 'markers', 'course_page', 'group', 'pricing', 'expiration' );
 		foreach ( array_intersect( $allow_ev, array_map( 'sanitize_key', array_map( 'strval', (array) ( isset( $op['events'] ) ? $op['events'] : array() ) ) ) ) as $ev ) { error_log( '[TP-PMPRO] reconcile_event=' . $ev . ' object=' . $oid . ' branch=' . $branch ); }
 		foreach ( $ids( 'extra_one_time_ids' ) as $xid ) { error_log( '[TP-PMPRO] reconcile_event=non_target_extra object=' . $oid . ' extra_id=' . $xid ); }
 		$reason = isset( $op['reason'] ) ? sanitize_key( (string) $op['reason'] ) : ''; if ( ! in_array( $reason, $allow_r, true ) ) { return; }

@@ -106,4 +106,28 @@ class PMPro_Level_Expiration {
 		wp_cache_delete( 'notoptions', 'options' );
 		return false;
 	}
+
+	/**
+	 * Checks that each level this save wrote an expiration to has it stored, reading the database and not the cache.
+	 *
+	 * @since 1.0.9
+	 * @param PMPro_Level_Resolution_Operation $operation The save's operation, with what write() recorded.
+	 * @return bool False if nothing was recorded, or if any level can't be read or differs from what was recorded.
+	 */
+	public static function check( PMPro_Level_Resolution_Operation $operation ): bool {
+		global $wpdb;
+		$sql = "SELECT l.expiration_number, l.expiration_period, o.option_value AS pattern
+			FROM {$wpdb->pmpro_membership_levels} l LEFT JOIN {$wpdb->options} o ON o.option_name = %s WHERE l.id = %d";
+		if ( ! $operation->expiration_targets || in_array( null, $operation->expiration_targets, true ) ) {
+			return false;
+		}
+		foreach ( $operation->expiration_targets as $level_id => $target ) {
+			$wpdb->flush(); // Otherwise a read that never runs would return the previous level's row.
+			$target['pattern'] = '' === $target['pattern'] ? null : $target['pattern']; // Null means no option row.
+			if ( $target !== $wpdb->get_row( $wpdb->prepare( $sql, 'pmprosed_' . $level_id, $level_id ), ARRAY_A ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
 }
