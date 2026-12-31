@@ -151,6 +151,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		require_once $this->path . 'includes/utilities/class-pmpro-level-removal-state.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-resolver.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-writer.php';
+		require_once $this->path . 'includes/utilities/class-pmpro-level-expiration.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-sale-rule.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-level-removal.php';
 		require_once $this->path . 'includes/utilities/class-pmpro-retired-billing.php';
@@ -682,7 +683,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * Reconcile handler - synchronizes PMPro levels with course pricing settings.
 	 *
 	 * @param int   $course_id
-	 * @param array $ctx Optional context
+	 * @param array $ctx Optional context. `expiration` is an edit for PMPro_Level_Expiration::write().
 	 * @param PMPro_Level_Resolution_Operation|null $operation Optional checked save operation.
 	 * @return void
 	 */
@@ -705,6 +706,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$one_time_ids = array_values( array_diff( array_map( 'intval', (array) $disc['one_time_ids'] ), $marked ) );
 		$recurring_ids = array_values( array_diff( array_map( 'intval', (array) $disc['recurring_ids'] ), $marked ) );
 		$state = array( 'valid_ids' => array_values( array_merge( $one_time_ids, $recurring_ids ) ), 'one_time_ids' => $one_time_ids, 'recurring_ids' => $recurring_ids, 'stale_ids' => $disc['stale_ids'], 'marked_one_time_ids' => (array) $disc['marked_one_time_ids'], 'marked_recurring_ids' => (array) $disc['marked_recurring_ids'], 'owned_ids' => $disc['owned_ids'], 'listed_ids' => $disc['listed_ids'], 'operation' => $operation );
+		$state['expiration'] = $ctx['expiration'] ?? null;
 
 		// Read course pricing context from post meta (use standard Tutor Core meta keys)
 		$selling_option = get_post_meta( $course_id, 'tutor_course_selling_option', true );
@@ -744,7 +746,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * Reconcile handler - synchronizes PMPro levels with bundle pricing settings.
 	 *
 	 * @param int   $bundle_id
-	 * @param array $ctx Optional context
+	 * @param array $ctx Optional context. `expiration` is an edit for PMPro_Level_Expiration::write().
 	 * @param PMPro_Level_Resolution_Operation|null $operation Optional checked save operation.
 	 * @return void
 	 */
@@ -767,6 +769,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$one_time_ids = array_values( array_diff( array_map( 'intval', (array) $disc['one_time_ids'] ), $marked ) );
 		$recurring_ids = array_values( array_diff( array_map( 'intval', (array) $disc['recurring_ids'] ), $marked ) );
 		$state = array( 'valid_ids' => array_values( array_merge( $one_time_ids, $recurring_ids ) ), 'one_time_ids' => $one_time_ids, 'recurring_ids' => $recurring_ids, 'stale_ids' => $disc['stale_ids'], 'marked_one_time_ids' => (array) $disc['marked_one_time_ids'], 'marked_recurring_ids' => (array) $disc['marked_recurring_ids'], 'owned_ids' => $disc['owned_ids'], 'listed_ids' => $disc['listed_ids'], 'operation' => $operation );
+		$state['expiration'] = $ctx['expiration'] ?? null;
 
 		// Read bundle pricing context from post meta.
 		$selling_option = get_post_meta( $bundle_id, 'tutor_course_selling_option', true );
@@ -934,6 +937,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 *
 	 * @param int    $object_id Course or bundle post ID.
 	 * @param array  $state    Snapshot with `one_time_ids`, `recurring_ids`, `stale_ids`, `owned_ids`, `listed_ids`.
+	 *                         An `expiration` edit also needs `operation`.
 	 * @param string $post_type `courses` or `course-bundle`.
 	 * @return array List of `array( int $level_id, string $code )` from the applicator.
 	 */
@@ -947,9 +951,15 @@ if ( ! defined( 'ABSPATH' ) ) {
 			$price = floatval( get_post_meta( $object_id, 'tutor_course_price', true ) );
 			if ( 'course-bundle' === $post_type && $price <= 0 ) { $price = floatval( $this->calculate_bundle_regular_price( $object_id ) ); }
 			list( $lid, $extra ) = self::one_time_survivor_and_extras( $object_id, $one_time, $state['operation'] ?? null ); foreach ( $extra as $xid ) { $out[] = array( $xid, PMPro_Level_Removal::remove( $xid, $object_id, 'retire', $state['operation'] ?? null ) ); }
-			if ( $lid ) { if ( 'allowed' === PMPro_Level_Deletion_Guard::classify_relationship( $lid, $object_id, $post_type ) ) { $this->update_one_time_survivor_level( $lid ); $this->price_one_time_level( $object_id, $lid, $post_type, $price ); } }
+			if ( $lid ) {
+				if ( 'allowed' === PMPro_Level_Deletion_Guard::classify_relationship( $lid, $object_id, $post_type ) ) {
+					$this->update_one_time_survivor_level( $lid );
+					if ( isset( $state['expiration'] ) ) { PMPro_Level_Expiration::write( $lid, $state['expiration'], $state['operation'] ); }
+					$this->price_one_time_level( $object_id, $lid, $post_type, $price );
+				}
+			}
 			elseif ( $price > 0 && ! self::one_time_insert_blocked( $one_time, $state ) ) {
-				$lid = $this->insert_one_time_level( $object_id );
+				$lid = $this->insert_one_time_level( $object_id, $state );
 				if ( $lid && $this->append_current_pmpro_level_meta( $object_id, $lid ) && $this->write_one_time_ownership_markers( $object_id, $lid, $post_type ) ) {
 					$go = true;
 					if ( 'courses' === $post_type ) {
@@ -1020,20 +1030,25 @@ if ( ! defined( 'ABSPATH' ) ) {
 	}
 
 	/**
-	 * Insert a blank one-time PMPro level for a course or bundle.
+	 * Insert a one-time PMPro level for a course or bundle.
 	 *
-	 * initial_payment is 0 until a pricing helper runs. Does not write ownership
+	 * Without a `$price`, initial_payment is 0 until a pricing helper runs. Does not write ownership
 	 * markers, `_tutorpress_pmpro_levels`, page rows, or group mappings.
-	 * Expiration is stored as 0 and '0', PMPro's own values for no expiration.
+	 * Stores the save's `expiration` edit. Without one it can read, expiration is 0 and '0', PMPro's values for none.
 	 *
-	 * @param int $oid Course or bundle post ID.
+	 * @param int   $oid   Course or bundle post ID.
+	 * @param array $state Reconcile state. An `expiration` edit also needs `operation`.
+	 * @param float $price Initial payment to store.
 	 * @return int New level ID, or 0 on failure.
 	 */
-	private function insert_one_time_level( $oid ) {
+	private function insert_one_time_level( $oid, array $state = array(), float $price = 0.0 ) {
 		global $wpdb; $oid = (int) $oid; if ( $oid <= 0 || ! isset( $wpdb->pmpro_membership_levels ) ) { return 0; }
 		$signups = ( 'publish' === get_post_status( $oid ) ) ? 1 : 0;
-		$id = PMPro_Level_Writer::insert( array( 'name' => get_the_title( $oid ) . ' (One-time)', 'description' => (string) get_post_field( 'post_excerpt', $oid ), 'initial_payment' => 0, 'billing_amount' => 0, 'cycle_number' => 0, 'cycle_period' => '', 'billing_limit' => 0, 'trial_limit' => 0, 'trial_amount' => 0.0, 'allow_signups' => $signups, 'expiration_number' => 0, 'expiration_period' => '0' ) );
+		$edit = $state['expiration'] ?? null;
+		$expiration = $edit ? PMPro_Level_Expiration::normalize( $edit, true ) : null;
+		$id = PMPro_Level_Writer::insert( ( $expiration['columns'] ?? array() ) + array( 'name' => get_the_title( $oid ) . ' (One-time)', 'description' => (string) get_post_field( 'post_excerpt', $oid ), 'initial_payment' => $price, 'billing_amount' => 0, 'cycle_number' => 0, 'cycle_period' => '', 'billing_limit' => 0, 'trial_limit' => 0, 'trial_amount' => 0.0, 'allow_signups' => $signups, 'expiration_number' => 0, 'expiration_period' => '0' ) );
 		if ( $id <= 0 ) { return 0; }
+		if ( $edit ) { PMPro_Level_Expiration::write( $id, $edit, $state['operation'], true ); }
 		if ( 0 === $signups ) { PMPro_Level_Sale_Rule::set_marker( $id, 'unpublish' ); }
 		return $id;
 	}
@@ -1338,6 +1353,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * - Inserts a one-time level when there is a price and the object owns or lists no unmarked one
 	 * - Prices a bundle that has no price of its own at its course total; a course has no fallback
 	 * - Turns on the one-time survivor and recurring plans a switch retired
+	 * - Writes an `expiration` edit to every live owned one-time level, but prices only the survivor
 	 * - Preserves all existing subscription plans
 	 * - Does NOT delete any levels
 	 * 
@@ -1345,7 +1361,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 * This method only manages course-specific one-time and subscription levels.
 	 *
 	 * @param int    $course_id
-	 * @param array  $state
+	 * @param array  $state     Reconcile state. An `expiration` edit also needs `operation`.
 	 * @param string $post_type Post type ('courses' or 'course-bundle')
 	 * @return void
 	 */
@@ -1356,7 +1372,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$one_time = isset( $state['one_time_ids'] ) ? (array) $state['one_time_ids'] : array();
 		$recurring = isset( $state['recurring_ids'] ) ? (array) $state['recurring_ids'] : array();
 		
-		$existing_level_id = self::one_time_survivor_and_extras( $course_id, $one_time, $state['operation'] ?? null )[0];
+		list( $existing_level_id, $extras ) = self::one_time_survivor_and_extras( $course_id, $one_time, $state['operation'] ?? null );
 		PMPro_Level_Sale_Rule::reactivate( $course_id, 'recurring', $state['operation'] ?? null );
 		$regular_price = floatval( get_post_meta( $course_id, 'tutor_course_price', true ) );
 		// Only a bundle's reconcile passes `course_total`.
@@ -1366,27 +1382,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 			if ( ! self::one_time_insert_blocked( $one_time, $state ) ) {
 			if ( $regular_price > 0 ) {
 				global $wpdb;
-				$signups = ( 'publish' === get_post_status( $course_id ) ) ? 1 : 0;
-				$insert_data = array(
-					'name'            => get_the_title( $course_id ) . ' (One-time)',
-					'description'     => get_post_field( 'post_excerpt', $course_id ) ?: '',
-					'initial_payment' => $regular_price,
-					'billing_amount'  => 0,
-					'cycle_number'    => 0,
-					'cycle_period'    => '',
-					'billing_limit'   => 0,
-					'trial_limit'     => 0,
-					'trial_amount'    => 0.0,
-					'allow_signups'   => $signups,
-					'expiration_number' => 0,
-					'expiration_period' => '0',
-				);
-				$level_id = PMPro_Level_Writer::insert( $insert_data );
-				
+				// Priced from the start, because a failed group write below returns before the pricing.
+				$level_id = $this->insert_one_time_level( $course_id, $state, $regular_price );
+
 				if ( $level_id > 0 ) {
-					if ( 0 === $signups ) {
-						PMPro_Level_Sale_Rule::set_marker( $level_id, 'unpublish' );
-					}
 					// Set reverse ownership meta
 					if ( function_exists( 'update_pmpro_membership_level_meta' ) ) {
 						update_pmpro_membership_level_meta( $level_id, $meta_key, $course_id );
@@ -1425,6 +1424,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 			}
 			}
 		} else {
+			if ( isset( $state['expiration'] ) ) {
+				// Extras too: after an adoption, the next save can make one of them the survivor.
+				foreach ( array_merge( array( $existing_level_id ), $extras ) as $id ) {
+					PMPro_Level_Expiration::write( $id, $state['expiration'], $state['operation'] );
+				}
+			}
 			// The one-time survivor gets the current price and sale
 			if ( $regular_price > 0 ) {
 				// Both helpers also update initial_payment
