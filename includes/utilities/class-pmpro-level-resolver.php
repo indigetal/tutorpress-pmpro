@@ -16,6 +16,8 @@ class PMPro_Level_Resolution_Operation {
 	public int $object_id;
 	public array $adopted = array();
 	public bool $incomplete = false;
+	/** What each written level's expiration should now be, by level id. Null means the level couldn't be read. */
+	public array $expiration_targets = array();
 	public function __construct( int $object_id ) { $this->object_id = $object_id; }
 	public function fail(): void { $this->incomplete = true; throw new PMPro_Level_Resolution_Failure(); }
 }

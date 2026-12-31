@@ -1,0 +1,109 @@
+<?php
+/**
+ * Membership expiration of a PMPro level.
+ *
+ * @package TutorPress_PMPro
+ */
+
+namespace TUTORPRESS_PMPRO;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Stores a level's expiration where PMPro's Edit Level screen stores it.
+ *
+ * @since 1.0.9
+ */
+class PMPro_Level_Expiration {
+
+	/** The periods PMPro's Edit Level screen offers. */
+	private const PERIODS = array( 'Hour', 'Day', 'Week', 'Month', 'Year' );
+
+	/** What the unsigned `expiration_number` column can hold. */
+	private const NUMBER_RANGE = array( 'options' => array( 'min_range' => 0, 'max_range' => 4294967295 ) );
+
+	/**
+	 * Returns what an edit stores: the option's `pattern`, blank for none, and the `columns` to write.
+	 *
+	 * @since 1.0.9
+	 * @param array $edit The edit: `type`, and the values that type needs.
+	 * @param bool  $new  Whether the level is being created. If not, a date returns no columns.
+	 * @return array|null Null for an edit it can't read, which is never treated as Off.
+	 */
+	public static function normalize( array $edit, bool $new ): ?array {
+		$type    = $edit['type'] ?? null;
+		$pattern = '';
+		$columns = array( 'expiration_number' => 0, 'expiration_period' => '0' );
+		if ( 'duration' === $type ) {
+			$number = $edit['number'] ?? null;
+			$number = '' === $number ? 0 : filter_var( $number, FILTER_VALIDATE_INT, self::NUMBER_RANGE );
+			$period = $edit['period'] ?? null;
+			if ( false === $number || ! in_array( $period, self::PERIODS, true ) ) {
+				return null;
+			}
+			if ( $number > 0 ) {
+				$columns = array( 'expiration_number' => $number, 'expiration_period' => $period );
+			}
+		} elseif ( 'date' === $type ) {
+			$raw     = $edit['pattern'] ?? null;
+			$pattern = is_string( $raw ) ? strtoupper( trim( sanitize_text_field( $raw ) ) ) : null;
+			if ( null === $pattern || ( '' === $pattern && '' !== trim( $raw ) ) ) {
+				return null;
+			}
+			$columns = $new ? $columns : array(); // An existing level keeps its own duration, as on Edit Level.
+		} elseif ( 'none' !== $type ) {
+			return null;
+		}
+		return array( 'columns' => $columns, 'pattern' => $pattern );
+	}
+
+	/**
+	 * Writes one expiration edit to a level. An edit it can't read is refused.
+	 *
+	 * @since 1.0.9
+	 * @param int   $level_id Level id.
+	 * @param array $edit     The edit, as for normalize().
+	 * @param PMPro_Level_Resolution_Operation $operation The save's operation, which records what to expect.
+	 * @param bool  $new      True right after an insert that already holds the columns. Only the option is written.
+	 * @return bool True when the edit is confirmed as stored. For a new level, that covers only the option.
+	 */
+	public static function write( int $level_id, array $edit, PMPro_Level_Resolution_Operation $operation, bool $new = false ): bool {
+		global $wpdb;
+		$values = self::normalize( $edit, $new );
+		if ( null === $values ) {
+			return false;
+		}
+		list( 'columns' => $columns, 'pattern' => $pattern ) = $values;
+		$sql    = "SELECT expiration_number, expiration_period FROM {$wpdb->pmpro_membership_levels} WHERE id = %d";
+		$expect = $columns ? $columns : $wpdb->get_row( $wpdb->prepare( $sql, $level_id ), ARRAY_A );
+		$target = $expect ? array_map( 'strval', $expect + array( 'pattern' => $pattern ) ) : null;
+		$operation->expiration_targets[ $level_id ] = $target; // Before the write, so a failed write is noticed too.
+		// If the columns fail or the level can't be read, keep the date, so paid access doesn't lose its end.
+		if ( ! $expect || ( $columns && ! $new && ! PMPro_Level_Writer::update( $level_id, $columns ) ) ) {
+			return false;
+		}
+		$option = 'pmprosed_' . $level_id;
+		if ( '' === $pattern ) {
+			delete_option( $option );
+		} else {
+			update_option( $option, $pattern, false );
+			// An unchanged value skips the autoload argument above. This function needs WordPress 6.4.
+			if ( function_exists( 'wp_set_option_autoload' ) ) {
+				wp_set_option_autoload( $option, false );
+			}
+		}
+		// WordPress caches the option as missing even when deleting it failed, so read the stored row.
+		$sql    = "SELECT COUNT(*), MAX(option_value), MAX(autoload) IN ( 'off', 'no' ) FROM {$wpdb->options} WHERE option_name = %s";
+		$wanted = '' === $pattern ? array( '0', null, null ) : array( '1', $pattern, '1' );
+		if ( $wanted === $wpdb->get_row( $wpdb->prepare( $sql, $option ), ARRAY_N ) ) { // Null means the read failed.
+			return true;
+		}
+		// Otherwise PMPro, and the next save, could read a cached value that isn't the stored one.
+		wp_cache_delete( $option, 'options' );
+		wp_cache_delete( 'alloptions', 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+		return false;
+	}
+}
