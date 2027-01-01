@@ -12,11 +12,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Stores a level's expiration where PMPro's Edit Level screen stores it.
+ * Reads and stores a level's expiration where PMPro's Edit Level screen stores it.
  *
  * @since 1.0.9
  */
 class PMPro_Level_Expiration {
+
+	/** The REST field that carries a course's or bundle's expiration. */
+	public const FIELD = 'tutorpress_pmpro_expiration';
 
 	/** The periods PMPro's Edit Level screen offers. */
 	private const PERIODS = array( 'Hour', 'Day', 'Week', 'Month', 'Year' );
@@ -129,5 +132,57 @@ class PMPro_Level_Expiration {
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * Returns the expiration of a course's or bundle's live one-time level, in the shape an edit uses. Writes nothing.
+	 * With no live level, it reads the switched-off one that PMPro_Level_Sale_Rule::reactivate() would turn on first.
+	 *
+	 * @since 1.0.9
+	 * @param int $object_id Course or bundle id.
+	 * @return array `type`, `number`, `period`, `pattern` and `level_id`. Off with id 0 if no level can be read.
+	 */
+	public static function read( int $object_id ): array {
+		$owned   = PMPro_Level_Sale_Rule::in_extras_order( PMPro_Level_Resolver::resolve( $object_id ), 'one_time' );
+		$marked  = fn( $markers ) => array_filter( $owned, fn( $id ) => in_array( PMPro_Level_Sale_Rule::get_marker( $id ), $markers, true ) );
+		$live    = $marked( array( '', 'unpublish' ) );
+		$ids     = $live ? $live : $marked( array( 'switch', 'create' ) );
+		$level   = $ids ? pmpro_getLevel( current( $ids ) ) : null;
+		$id      = (int) ( $level->id ?? 0 );
+		$pattern = $id ? (string) pmpro_get_set_expiration_date( $id ) : '';
+		$number  = (int) ( $level->expiration_number ?? 0 );
+		$period  = in_array( $level->expiration_period ?? '', self::PERIODS, true ) ? $level->expiration_period : 'Month';
+		$type    = $pattern ? 'date' : ( $number > 0 ? 'duration' : 'none' );
+		return compact( 'type', 'number', 'period', 'pattern' ) + array( 'level_id' => $id );
+	}
+
+	/**
+	 * Registers the REST field. An edit that normalize() can't read is refused before the post is saved.
+	 * The field has no update callback, because the level may not exist until the post's levels are reconciled.
+	 *
+	 * @since 1.0.9
+	 * @param string[] $post_types Post types to add the field to.
+	 */
+	public static function register( array $post_types ): void {
+		$range      = self::NUMBER_RANGE['options'];
+		$properties = array(
+			'type'     => array( 'type' => 'string', 'enum' => array( 'none', 'duration', 'date' ), 'required' => true ),
+			'number'   => array( 'type' => 'integer', 'minimum' => $range['min_range'], 'maximum' => $range['max_range'] ),
+			'period'   => array( 'type' => 'string', 'enum' => self::PERIODS ),
+			'pattern'  => array( 'type' => 'string' ),
+			'level_id' => array( 'type' => 'integer', 'readonly' => true ),
+		);
+		$options    = array(
+			'validate_callback' => function ( $value, $request, $param ) {
+				$valid = rest_validate_request_arg( $value, $request, $param );
+				$edit  = true === $valid ? rest_sanitize_request_arg( $value, $request, $param ) : array();
+				return true === $valid ? null !== self::normalize( $edit, false ) : $valid;
+			},
+			// WordPress doesn't validate a null, which means no edit, but its own sanitizer would make it an empty object.
+			'sanitize_callback' => fn( $value, $request, $param ) => null === $value ? null : rest_sanitize_request_arg( $value, $request, $param ),
+		);
+		$schema     = array( 'type' => 'object', 'context' => array( 'edit' ), 'properties' => $properties, 'arg_options' => $options );
+		$read       = fn( $post ) => self::read( (int) $post['id'] );
+		register_rest_field( $post_types, self::FIELD, array( 'get_callback' => $read, 'schema' => $schema ) );
 	}
 }

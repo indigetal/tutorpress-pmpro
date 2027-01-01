@@ -97,6 +97,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		$this->load_TUTORPRESS_PMPRO();
 
+		// The editor's expiration control appears only for the post types that have this field.
+		add_action( 'rest_api_init', fn() => PMPro_Level_Expiration::register( array( 'courses', 'course-bundle' ) ) );
+
 		// Reconcile hooks (scaffolding): REST, classic save, status transition, and deletion
 		add_action( 'rest_after_insert_courses', array( $this, 'reconcile_course_levels_rest' ), 20, 3 );
 		add_action( 'save_post_courses', array( $this, 'schedule_reconcile_course_levels' ), 999, 3 );
@@ -495,7 +498,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 		$this->reconcile_written[ $course_id ] = true;
 		$operation = $this->take_pending_operation( $course_id );
-		$this->reconcile_rest_save( $course_id, 'reconcile_course_levels', null, $operation );
+		$this->reconcile_rest_save( $course_id, 'reconcile_course_levels', $request[ PMPro_Level_Expiration::FIELD ], $operation );
 	}
 
 	/**
@@ -560,7 +563,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		$this->reconcile_written[ $bundle_id ] = true;
 
 		$operation = $this->take_pending_operation( $bundle_id );
-		$this->reconcile_rest_save( $bundle_id, 'reconcile_bundle_levels', null, $operation );
+		$this->reconcile_rest_save( $bundle_id, 'reconcile_bundle_levels', $request[ PMPro_Level_Expiration::FIELD ], $operation );
 	}
 
 	/**
