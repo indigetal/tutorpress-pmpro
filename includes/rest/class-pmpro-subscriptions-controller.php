@@ -261,9 +261,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 		}
 
 		$plans = [];
-		$level_ids = $this->order_owned_level_ids( $course_id, \TUTORPRESS_PMPRO\PMPro_Level_Resolver::resolve( $course_id )['owned'] );
-
-		$level_ids = $this->filter_visible_level_ids( $course_id, $level_ids );
+		$level_ids = \TUTORPRESS_PMPRO\PMPro_Level_Sale_Rule::listed_level_ids( $course_id );
 
 		// Build plans array from level IDs (or empty if none)
 		if ( ! empty( $level_ids ) ) {
@@ -276,32 +274,6 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 				$plans[] = $mapper->map_pmpro_to_ui( $level );
 			}
 		}
-
-		// Filter plans by the course's current selling_option (if applicable)
-		$selling_option = get_post_meta( $course_id, 'tutor_course_selling_option', true );
-		$this->log( '[TP-PMPRO] get_course_subscriptions filter: course=' . $course_id . ' selling_option=' . ( $selling_option ? $selling_option : 'empty' ) . ' plans_before_filter=' . count( $plans ) );
-		if ( ! empty( $plans ) && ! empty( $selling_option ) ) {
-			// Filter based on selling_option: only include matching payment types
-			$plans = array_filter( $plans, function( $plan ) use ( $selling_option ) {
-				$plan_type = isset( $plan['payment_type'] ) ? $plan['payment_type'] : 'recurring';
-				$match = false;
-				if ( 'one_time' === $selling_option ) {
-					// Only show one-time plans
-					$match = 'one_time' === $plan_type;
-				} elseif ( 'subscription' === $selling_option ) {
-					// Only show recurring plans
-					$match = 'recurring' === $plan_type;
-				} else {
-					// 'both' or other: show all plans
-					$match = true;
-				}
-				$this->log( '[TP-PMPRO] get_course_subscriptions filter_item: plan_id=' . ( isset( $plan['id'] ) ? $plan['id'] : 'unknown' ) . ' plan_type=' . $plan_type . ' selling_option=' . $selling_option . ' match=' . ( $match ? 'yes' : 'no' ) );
-				return $match;
-			} );
-			// Re-index array to ensure clean structure
-			$plans = array_values( $plans );
-		}
-		$this->log( '[TP-PMPRO] get_course_subscriptions filter: plans_after_filter=' . count( $plans ) );
 
 		// Tell the frontend whether full-site levels exist and membership-only mode is on.
 		$metadata = array(
@@ -350,9 +322,7 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 		}
 
 		$plans = [];
-		$level_ids = $this->order_owned_level_ids( $bundle_id, \TUTORPRESS_PMPRO\PMPro_Level_Resolver::resolve( $bundle_id )['owned'] );
-
-		$level_ids = $this->filter_visible_level_ids( $bundle_id, $level_ids );
+		$level_ids = \TUTORPRESS_PMPRO\PMPro_Level_Sale_Rule::listed_level_ids( $bundle_id );
 
 		if ( ! empty( $level_ids ) ) {
 			$mapper = new \TutorPress_PMPro_Mapper();
@@ -362,32 +332,6 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
 				$plans[] = $mapper->map_pmpro_to_ui( $level );
 			}
 		}
-
-		// Filter plans by the bundle's current selling_option (if applicable)
-		$selling_option = get_post_meta( $bundle_id, 'tutor_course_selling_option', true );
-		$this->log( '[TP-PMPRO] get_bundle_subscriptions filter: bundle=' . $bundle_id . ' selling_option=' . ( $selling_option ? $selling_option : 'empty' ) . ' plans_before_filter=' . count( $plans ) );
-		if ( ! empty( $plans ) && ! empty( $selling_option ) ) {
-			// Filter based on selling_option: only include matching payment types
-			$plans = array_filter( $plans, function( $plan ) use ( $selling_option ) {
-				$plan_type = isset( $plan['payment_type'] ) ? $plan['payment_type'] : 'recurring';
-				$match = false;
-				if ( 'one_time' === $selling_option ) {
-					// Only show one-time plans
-					$match = 'one_time' === $plan_type;
-				} elseif ( 'subscription' === $selling_option ) {
-					// Only show recurring plans
-					$match = 'recurring' === $plan_type;
-				} else {
-					// 'both' or other: show all plans
-					$match = true;
-				}
-				$this->log( '[TP-PMPRO] get_bundle_subscriptions filter_item: plan_id=' . ( isset( $plan['id'] ) ? $plan['id'] : 'unknown' ) . ' plan_type=' . $plan_type . ' selling_option=' . $selling_option . ' match=' . ( $match ? 'yes' : 'no' ) );
-				return $match;
-			} );
-			// Re-index array to ensure clean structure
-			$plans = array_values( $plans );
-		}
-		$this->log( '[TP-PMPRO] get_bundle_subscriptions filter: plans_after_filter=' . count( $plans ) );
 
 		// Tell the frontend whether full-site levels exist and membership-only mode is on.
 		$metadata = array(
@@ -1035,62 +979,6 @@ class TutorPress_PMPro_Subscriptions_Controller extends TutorPress_REST_Controll
         }
 
 		return rest_ensure_response( TutorPress_Subscription_Utils::format_success_response( $merged, __( 'Subscription plans reordered.', 'tutorpress-pmpro' ) ) );
-	}
-
-	/**
-	 * Saved plan order, then other owned ids ascending.
-	 *
-	 * A repeat in the saved list stays. A saved id that is not owned is left out.
-	 *
-	 * @since 1.0.9
-	 *
-	 * @param int   $object_id Course or bundle ID.
-	 * @param int[] $owned     Owned level IDs.
-	 * @return int[]
-	 */
-	private function order_owned_level_ids( $object_id, array $owned ) {
-		$is_owned = array_fill_keys( array_map( 'intval', $owned ), true );
-		$ordered  = array();
-		$stored   = get_post_meta( $object_id, '_tutorpress_pmpro_levels', true );
-		foreach ( is_array( $stored ) ? $stored : array() as $value ) {
-			$id = (int) $value;
-			if ( $id > 0 && isset( $is_owned[ $id ] ) ) {
-				$ordered[] = $id;
-			}
-		}
-		$rest = array_values( array_diff( array_keys( $is_owned ), $ordered ) );
-		sort( $rest, SORT_NUMERIC );
-		return array_merge( $ordered, $rest );
-	}
-
-	/**
-	 * On publish, keep allow_signups 1. Otherwise return every id. A query error reads as no rows.
-	 *
-	 * @since 1.0.9
-	 * @param int   $object_id Course or bundle ID.
-	 * @param array $level_ids Candidate ids. Order and repeats stay.
-	 * @return int[]
-	 */
-	private function filter_visible_level_ids( $object_id, $level_ids ) {
-		$ids = array_values( array_filter( array_map( 'intval', (array) $level_ids ) ) );
-		if ( 'publish' !== get_post_status( (int) $object_id ) || array() === $ids ) {
-			return $ids;
-		}
-		global $wpdb;
-		$in   = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT id, allow_signups FROM {$wpdb->pmpro_membership_levels} WHERE id IN ($in)", ...$ids ), ARRAY_A );
-		if ( '' !== $wpdb->last_error || ! is_array( $rows ) ) {
-			return array();
-		}
-		$open = array();
-		foreach ( $rows as $row ) {
-			if ( is_array( $row ) && 1 === (int) ( $row['allow_signups'] ?? 0 ) ) {
-				$open[ (int) $row['id'] ] = true;
-			}
-		}
-		return array_values( array_filter( $ids, static function ( $id ) use ( $open ) {
-			return isset( $open[ $id ] );
-		} ) );
 	}
 
 	/**

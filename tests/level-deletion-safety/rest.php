@@ -802,7 +802,8 @@ try {
 			$ids[ $n ] = $id;
 		}
 		update_post_meta( $spec[0], '_tutorpress_pmpro_levels', array( $ids[2], $ids[1], $spec[4] + 7, $ids[2] ) );
-		$ord13[] = array( $spec[0], $spec[2], $spec[3], array( $ids[2], $ids[1], $ids[2], $ids[0], $ids[3], $ids[5] ), array_merge( $ids, array( $spec[4] + 7 ) ) );
+		$ord13[] = array( $spec[0], $spec[2], $spec[3], array( $ids[2], $ids[1], $ids[0], $ids[3], $ids[5] ),
+			array_merge( $ids, array( $spec[4] + 7 ) ) );
 	}
 	if ( true === $c::session_in_transaction() ) { $wpdb->query( 'COMMIT' ); }
 	$shot13 = function ( $post_id, $level_ids ) use ( $wpdb, $lm ) {
