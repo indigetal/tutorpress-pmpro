@@ -81,6 +81,46 @@ class PMPro_Level_Sale_Rule {
 	}
 
 	/**
+	 * Owned levels a course or bundle lists: saved order, then ascending, each once.
+	 *
+	 * Leaves out the kind the selling option excludes. An empty or unknown option excludes none.
+	 * Published objects list only levels open to signups, and none when that read fails.
+	 *
+	 * @since 1.0.9
+	 *
+	 * @param int  $object_id    Course or bundle id.
+	 * @param bool $on_sale_only List nothing for an unpublished object, instead of every level.
+	 * @return int[]
+	 */
+	public static function listed_level_ids( int $object_id, bool $on_sale_only = false ): array {
+		$published = 'publish' === get_post_status( $object_id );
+		if ( $object_id <= 0 || ( $on_sale_only && ! $published ) ) {
+			return array();
+		}
+		$resolved = PMPro_Level_Resolver::resolve( $object_id );
+		$excluded = array(
+			'one_time'     => $resolved['recurring'],
+			'subscription' => $resolved['one_time'],
+			'membership'   => $resolved['owned'],
+		);
+		$option   = (string) get_post_meta( $object_id, 'tutor_course_selling_option', true );
+		$ids      = array_diff( $resolved['owned'], $excluded[ $option ] ?? array() );
+		sort( $ids, SORT_NUMERIC );
+		$stored = get_post_meta( $object_id, '_tutorpress_pmpro_levels', true );
+		$stored = is_array( $stored ) ? array_map( 'intval', $stored ) : array();
+		$ids    = array_values( array_unique( array_merge( array_intersect( $stored, $ids ), $ids ) ) );
+		if ( ! $published || array() === $ids ) {
+			return $ids;
+		}
+		global $wpdb;
+		$in = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+		// A query that is stopped before it runs would otherwise return the previous query's rows.
+		$wpdb->flush();
+		$open = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$wpdb->pmpro_membership_levels} WHERE allow_signups = 1 AND id IN ($in)", ...$ids ) );
+		return array_values( array_intersect( $ids, $open ) );
+	}
+
+	/**
 	 * Stores one signups-off marker value.
 	 *
 	 * @since 1.0.9

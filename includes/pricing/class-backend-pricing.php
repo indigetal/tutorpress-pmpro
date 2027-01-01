@@ -102,12 +102,8 @@ class Backend_Pricing {
 			return $price;
 		}
 
-		// Detect post type (course or bundle)
-		$post_type = get_post_type( $course_id );
-		$is_bundle = ( 'course-bundle' === $post_type );
-
 		// Get level IDs
-		$level_ids = $this->get_level_ids_for_object( $course_id, $is_bundle );
+		$level_ids = \TUTORPRESS_PMPRO\PMPro_Level_Sale_Rule::listed_level_ids( $course_id );
 
 		if ( empty( $level_ids ) ) {
 			return $price; // No PMPro levels, return original price
@@ -291,17 +287,8 @@ class Backend_Pricing {
 			return $info;
 		}
 
-		// One owned list for the price and the plans. Saved order, then other ids ascending.
-		$level_ids = $this->get_level_ids_for_object( $object_id, 'course-bundle' === get_post_type( $object_id ) );
-		$is_owned  = array_fill_keys( array_map( 'intval', $level_ids ), true );
-		$ordered   = array();
-		foreach ( is_array( $stored = get_post_meta( $object_id, '_tutorpress_pmpro_levels', true ) ) ? $stored : array() as $value ) {
-			$id = (int) $value;
-			if ( $id > 0 && isset( $is_owned[ $id ] ) ) { $ordered[] = $id; }
-		}
-		$rest         = array_values( array_diff( array_keys( $is_owned ), $ordered ) );
-		sort( $rest, SORT_NUMERIC );
-		$level_ids    = array_merge( $ordered, $rest );
+		// One list for the price and the plans.
+		$level_ids    = \TUTORPRESS_PMPRO\PMPro_Level_Sale_Rule::listed_level_ids( $object_id );
 		$pmpro_prices = $this->get_pmpro_backend_pricing( $object_id, $level_ids );
 
 		if ( $pmpro_prices ) {
@@ -415,7 +402,7 @@ class Backend_Pricing {
 	 * @since 1.0.0
 	 *
 	 * @param int        $object_id Course or bundle post ID.
-	 * @param int[]|null $level_ids Precomputed owned ids. Null collects them.
+	 * @param int[]|null $level_ids Precomputed listed ids. Null collects them.
 	 * @return object|false Pricing object with regular_price, sale_price, or false if no PMPro pricing.
 	 */
 	private function get_pmpro_backend_pricing( $object_id, $level_ids = null ) {
@@ -424,7 +411,7 @@ class Backend_Pricing {
 			return false;
 		}
 
-		$level_ids = is_array( $level_ids ) ? $level_ids : $this->get_level_ids_for_object( $object_id, 'course-bundle' === get_post_type( $object_id ) );
+		$level_ids = is_array( $level_ids ) ? $level_ids : \TUTORPRESS_PMPRO\PMPro_Level_Sale_Rule::listed_level_ids( $object_id );
 
 		if ( empty( $level_ids ) ) {
 			return false; // No PMPro levels associated
@@ -489,55 +476,6 @@ class Backend_Pricing {
 		);
 
 		return $pricing;
-	}
-
-	/**
-	 * Owned PMPro level IDs for a course or bundle.
-	 *
-	 * The resolver's owned list. On publish, only allow_signups 1.
-	 *
-	 * @since 1.0.0
-	 *
-	 * @param int  $object_id Course or bundle post ID.
-	 * @param bool $is_bundle Unused. The resolver reads the post type.
-	 * @return array Array of PMPro level IDs.
-	 */
-	private function get_level_ids_for_object( $object_id, $is_bundle = false ) {
-		$resolved  = \TUTORPRESS_PMPRO\PMPro_Level_Resolver::resolve( (int) $object_id );
-		$level_ids = ( isset( $resolved['owned'] ) && is_array( $resolved['owned'] ) ) ? array_map( 'intval', $resolved['owned'] ) : array();
-		$filtered  = $this->filter_visible_level_ids( $object_id, $level_ids );
-
-		return is_array( $filtered ) ? $filtered : array();
-	}
-
-	/**
-	 * On publish, keep allow_signups 1. Otherwise return every id. A query error reads as no rows.
-	 *
-	 * @since 1.0.9
-	 * @param int   $object_id Course or bundle ID.
-	 * @param array $level_ids Candidate ids. Order and repeats stay.
-	 * @return int[]
-	 */
-	private function filter_visible_level_ids( $object_id, $level_ids ) {
-		$ids = array_values( array_filter( array_map( 'intval', (array) $level_ids ) ) );
-		if ( 'publish' !== get_post_status( (int) $object_id ) || array() === $ids ) {
-			return $ids;
-		}
-		global $wpdb;
-		$in   = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT id, allow_signups FROM {$wpdb->pmpro_membership_levels} WHERE id IN ($in)", ...$ids ), ARRAY_A );
-		if ( '' !== $wpdb->last_error || ! is_array( $rows ) ) {
-			return array();
-		}
-		$open = array();
-		foreach ( $rows as $row ) {
-			if ( is_array( $row ) && 1 === (int) ( $row['allow_signups'] ?? 0 ) ) {
-				$open[ (int) $row['id'] ] = true;
-			}
-		}
-		return array_values( array_filter( $ids, static function ( $id ) use ( $open ) {
-			return isset( $open[ $id ] );
-		} ) );
 	}
 }
 
