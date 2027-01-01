@@ -50,6 +50,15 @@ interface Access_Checker_Interface {
 	public function should_deny_membership_enrollment( $course_id, $user_id = null );
 
 	/**
+	 * Whether a category level, a full-site level or a level of its own restricts a course or bundle.
+	 *
+	 * @param int        $course_id Course or bundle post ID.
+	 * @param int[]|null $term_ids  Its category ids, if already read.
+	 * @return bool
+	 */
+	public function is_restricted( $course_id, $term_ids = null );
+
+	/**
 	 * Check if any full-site membership levels exist.
 	 *
 	 * @return bool True if full-site levels exist, false otherwise.

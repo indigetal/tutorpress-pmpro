@@ -67,8 +67,6 @@ class Access_Checker implements Access_Checker_Interface {
 	 *                    array of required level IDs if user lacks access to restricted course.
 	 */
 	public function has_course_access( $course_id, $user_id = null ) {
-		global $wpdb;
-
 		if ( ! tutor_utils()->has_pmpro( true ) ) {
 			// Check if monetization is pmpro and the plugin exists.
 			return true;
@@ -108,40 +106,9 @@ class Access_Checker implements Access_Checker_Interface {
 		! is_array( $levels ) ? $levels = array() : 0;
 
 		// Get course categories by id.
-		$terms    = get_the_terms( $course_id, 'course-category' );
-		$term_ids = array_map(
-			function ( $term ) {
-				return $term->term_id;
-			},
-			( is_array( $terms ) ? $terms : array() )
-		);
+		$term_ids = $this->get_category_ids( $course_id );
 
-		$required_cats = $this->get_required_levels( $term_ids );
-
-		// Check if course has any PMPro level associations (course-specific levels)
-		$has_course_levels = false;
-		if ( isset( $wpdb->pmpro_memberships_pages ) ) {
-			$has_course_levels = (int) $wpdb->get_var(
-				$wpdb->prepare(
-					"SELECT COUNT(*) FROM {$wpdb->pmpro_memberships_pages} WHERE page_id = %d",
-					$course_id
-				)
-			) > 0;
-		}
-
-		// Bundles (and some courses) link levels via post meta only, not pmpro_memberships_pages.
-		if ( ! $has_course_levels ) {
-			$tutorpress_levels = get_post_meta( $course_id, '_tutorpress_pmpro_levels', true );
-			if ( is_array( $tutorpress_levels ) && ! empty( $tutorpress_levels ) ) {
-				$has_course_levels = true;
-			}
-		}
-
-		// Only grant automatic access if:
-		// 1. No category restrictions exist
-		// 2. No full-site levels exist
-		// 3. No course-specific levels exist (course is not PMPro-restricted)
-		if ( is_array( $required_cats ) && ! count( $required_cats ) && ! $this->has_any_full_site_level() && ! $has_course_levels ) {
+		if ( ! $this->is_restricted( $course_id, $term_ids ) ) {
 			// Course has no PMPro restrictions at all - grant access
 			// Cache this result
 			wp_cache_set( $cache_key, true, $cache_group, 300 );
@@ -253,6 +220,33 @@ class Access_Checker implements Access_Checker_Interface {
 		wp_cache_set( $cache_key, $result, $cache_group, 300 );
 
 		return $result;
+	}
+
+	/** Category ids of a course or bundle. */
+	private function get_category_ids( $course_id ) {
+		$terms = get_the_terms( $course_id, 'course-category' );
+		return is_array( $terms ) ? wp_list_pluck( $terms, 'term_id' ) : array();
+	}
+
+	/**
+	 * Whether a category level, a full-site level or a level of its own restricts a course or bundle.
+	 *
+	 * @param int        $course_id Course or bundle post ID.
+	 * @param int[]|null $term_ids  Its category ids. Null reads them; an empty array means it has none.
+	 * @return bool
+	 */
+	public function is_restricted( $course_id, $term_ids = null ) {
+		global $wpdb;
+		if ( array() !== $this->get_required_levels( $term_ids ?? $this->get_category_ids( $course_id ) ) || $this->has_any_full_site_level() ) {
+			return true;
+		}
+		$pages = $wpdb->pmpro_memberships_pages ?? '';
+		if ( $pages && $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$pages} WHERE page_id = %d", $course_id ) ) > 0 ) {
+			return true;
+		}
+		// Bundles (and some courses) link levels via post meta only, not pmpro_memberships_pages.
+		$listed = get_post_meta( $course_id, '_tutorpress_pmpro_levels', true );
+		return is_array( $listed ) && ! empty( $listed );
 	}
 
 	/**

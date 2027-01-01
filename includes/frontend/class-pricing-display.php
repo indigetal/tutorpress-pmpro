@@ -104,6 +104,8 @@ class Pricing_Display {
 		add_filter( 'tutor/course/single/entry-box/purchasable', array( $this, 'pmpro_pricing' ), 10, 2 );
 		add_filter( 'tutor/course/single/entry-box/is_public', array( $this, 'pmpro_pricing' ), 10, 2 );
 		add_filter( 'tutor/course/single/entry-box/fully_booked', array( $this, 'pmpro_pricing' ), 10, 2 );
+		add_filter( 'tutor/course/single/entry-box/free', array( $this, 'show_unavailable_message' ), 20, 2 );
+		add_filter( 'tutor/course/single/entry-box/purchasable', array( $this, 'show_unavailable_message' ), 20, 2 );
 		add_action( 'tutor/course/single/content/before/all', array( $this, 'pmpro_pricing_single_course' ), 100, 2 );
 		add_filter( 'tutor_course_content_access', array( $this, 'filter_course_content_access' ), 10, 2 );
 		add_action( 'tutor_course/single/entry/after', array( $this, 'render_member_schedule' ) );
@@ -244,6 +246,11 @@ class Pricing_Display {
 			return $is_enrolled;
 		}
 
+		// Access to an unrestricted course isn't a membership, so it doesn't count as enrolled when nothing is for sale.
+		if ( $this->is_unavailable( $course_id ) ) {
+			return $is_enrolled;
+		}
+
 		if ( true === $this->access_checker->has_course_access( $course_id, get_current_user_id() ) ) {
 			return true;
 		}
@@ -345,6 +352,15 @@ class Pricing_Display {
 				</div>
 				<?php
 				return ob_get_clean();
+			}
+		}
+
+		// Nothing to buy: only a link to the page, unless the visitor can already open the content.
+		if ( $this->is_unavailable( $course_id ) ) {
+			$user_id  = get_current_user_id();
+			$enrolled = tutor_utils()->is_enrolled( $course_id, $user_id ) && ! $this->access_checker->should_deny_membership_enrollment( $course_id, $user_id );
+			if ( ! $enrolled && ! tutor_utils()->has_user_course_content_access( $user_id, $course_id ) ) {
+				return $this->render_details_button( $course_id );
 			}
 		}
 
@@ -595,12 +611,24 @@ class Pricing_Display {
 			<div class="list-item-price tutor-d-flex tutor-align-center">
 				<span class="price tutor-fs-6 tutor-fw-bold tutor-color-black"><?php echo wp_kses_post( $price ); ?></span>
 			</div>
-			<div class="list-item-button">
-				<a href="<?php echo esc_url( get_the_permalink( $course_id ) ); ?>" class="tutor-btn tutor-btn-outline-primary tutor-btn-md tutor-btn-block"><?php esc_html_e( 'View Details', 'tutorpress-pmpro' ); ?></a>
-			</div>
+			<?php echo $this->render_details_button( $course_id ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in the method. ?>
 		</div>
 		<?php
 		return ob_get_clean();
+	}
+
+	/**
+	 * Render the "View Details" button of a course or bundle card.
+	 *
+	 * @param int $object_id Course or bundle post ID.
+	 * @return string
+	 */
+	private function render_details_button( $object_id ) {
+		return sprintf(
+			'<div class="list-item-button"><a href="%s" class="tutor-btn tutor-btn-outline-primary tutor-btn-md tutor-btn-block">%s</a></div>',
+			esc_url( get_the_permalink( $object_id ) ),
+			esc_html__( 'View Details', 'tutorpress-pmpro' )
+		);
 	}
 
 	/**
@@ -854,7 +882,8 @@ class Pricing_Display {
 			return;
 		}
 
-		if ( null !== $require ) {
+		// An enrolled user who reaches this line has a denied membership enrollment, even when no plan is offered.
+		if ( null !== $require || ( $is_enrolled && ! \TUTOR\Course_List::is_public( $course_id ) ) ) {
 			wp_safe_redirect( get_permalink( $course_id ) );
 			exit;
 		}
@@ -897,6 +926,69 @@ class Pricing_Display {
 		}
 
 		return $has_access;
+	}
+
+	/**
+	 * Levels the price box offers. An unpublished object offers none, and a level with signups off is left out.
+	 *
+	 * @param int  $object_id Course or bundle post ID.
+	 * @param bool $is_bundle Whether the object is a bundle.
+	 * @return object[] PMPro level objects.
+	 */
+	private function get_offered_levels( $object_id, $is_bundle ) {
+		if ( 'publish' !== get_post_status( $object_id ) ) {
+			return array();
+		}
+		$option         = get_post_meta( $object_id, \TUTOR\Course::COURSE_SELLING_OPTION_META, true );
+		$full_site_only = \TUTORPRESS_PMPRO\PaidMembershipsPro::tutorpress_pmpro_membership_only_enabled() || \TUTOR\Course::SELLING_OPTION_MEMBERSHIP === $option;
+		$with_full_site = $full_site_only || \TUTOR\Course::SELLING_OPTION_ALL === $option;
+		$level_ids      = $full_site_only ? array() : $this->get_level_ids_for_object( $object_id, $is_bundle );
+		if ( $with_full_site ) {
+			$level_ids = array_unique( array_merge( $level_ids, \TUTORPRESS_PMPRO\PaidMembershipsPro::pmpro_get_active_full_site_levels() ) );
+		}
+		$levels = array();
+		foreach ( $level_ids as $level_id ) {
+			$level = pmpro_getLevel( $level_id );
+			$model = get_pmpro_membership_level_meta( $level_id, 'TUTORPRESS_PMPRO_membership_model', true );
+			$own   = ! in_array( $model, array( 'full_website_membership', 'category_wise_membership' ), true );
+			if ( $level && 1 === (int) $level->allow_signups && ( $with_full_site || $own ) ) {
+				$levels[] = $level;
+			}
+		}
+		return $levels;
+	}
+
+	/**
+	 * Whether a paid course or bundle has nothing to buy, and the current visitor has no membership or override that grants it.
+	 *
+	 * @param int $object_id Course or bundle post ID.
+	 * @return bool
+	 */
+	private function is_unavailable( $object_id ) {
+		if ( ! tutor_utils()->has_pmpro( true ) || 'paid' !== get_post_meta( $object_id, '_tutor_course_price_type', true ) || \TUTOR\Course_List::is_public( $object_id ) ) {
+			return false;
+		}
+		if ( array() !== $this->get_offered_levels( $object_id, 'course-bundle' === get_post_type( $object_id ) ) ) {
+			return false;
+		}
+		return true !== $this->access_checker->has_course_access( $object_id, get_current_user_id() ) || ! $this->access_checker->is_restricted( $object_id );
+	}
+
+	/**
+	 * Replace the free or purchase box when there is nothing to buy.
+	 *
+	 * @param string $html      Entry box HTML.
+	 * @param int    $object_id Course or bundle post ID.
+	 * @return string
+	 */
+	public function show_unavailable_message( $html, $object_id ) {
+		if ( ! $this->is_unavailable( (int) $object_id ) ) {
+			return $html;
+		}
+		$message = 'course-bundle' === get_post_type( $object_id )
+			? __( "This bundle isn't available for purchase right now.", 'tutorpress-pmpro' )
+			: __( "This course isn't available for purchase right now.", 'tutorpress-pmpro' );
+		return '<div class="tutor-alert tutor-warning"><div class="tutor-alert-text"><span class="tutor-icon-circle-info tutor-alert-icon tutor-mr-12" aria-hidden="true"></span><span>' . esc_html( $message ) . '</span></div></div>';
 	}
 
 	/**
@@ -960,20 +1052,7 @@ class Pricing_Display {
 		$membership_only_enabled = \TUTORPRESS_PMPRO\PaidMembershipsPro::tutorpress_pmpro_membership_only_enabled();
 
 		if ( $membership_only_enabled ) {
-			// Phase 2: In membership-only mode, show ALL full-site membership levels
-			$required_levels = \TUTORPRESS_PMPRO\PaidMembershipsPro::pmpro_get_active_full_site_levels();
-
-			// Get full level objects
-			$level_objects = array();
-			foreach ( $required_levels as $level_id ) {
-				$level = pmpro_getLevel( $level_id );
-				if ( $level ) {
-					$level_objects[] = $level;
-				}
-			}
-			$required_levels = $level_objects;
-
-			// If no full-site levels exist, return original HTML (shouldn't happen if toggle validation works)
+			$required_levels = $this->get_offered_levels( $course_id, $is_bundle );
 			if ( empty( $required_levels ) ) {
 				return $html;
 			}
@@ -988,44 +1067,8 @@ class Pricing_Display {
 				$selling_option = get_post_meta( $course_id, 'tutor_course_selling_option', true );
 			}
 
-			if ( \TUTOR\Course::SELLING_OPTION_MEMBERSHIP === $selling_option ) {
-				// For 'membership' selling option, show full-site membership levels
-				$required_levels = \TUTORPRESS_PMPRO\PaidMembershipsPro::pmpro_get_active_full_site_levels();
-
-				// Get full level objects
-				$level_objects = array();
-				foreach ( $required_levels as $level_id ) {
-					$level = pmpro_getLevel( $level_id );
-					if ( $level ) {
-						$level_objects[] = $level;
-					}
-				}
-				$required_levels = $level_objects;
-
-				if ( empty( $required_levels ) ) {
-					return $html;
-				}
-			} elseif ( \TUTOR\Course::SELLING_OPTION_ALL === $selling_option ) {
-				// For 'all' selling option, show ALL levels: course/bundle-specific (one-time + subscription) + full-site membership
-
-				// Phase 3: Get ALL course/bundle-specific levels using helper method
-				$course_level_ids = $this->get_level_ids_for_object( $course_id, $is_bundle );
-
-				// Get full-site membership levels
-				$full_site_level_ids = \TUTORPRESS_PMPRO\PaidMembershipsPro::pmpro_get_active_full_site_levels();
-
-				// Combine and remove duplicates
-				$all_level_ids = array_unique( array_merge( $course_level_ids, $full_site_level_ids ) );
-
-				// Get full level objects
-				$required_levels = array();
-				foreach ( $all_level_ids as $level_id ) {
-					$level = pmpro_getLevel( $level_id );
-					if ( $level ) {
-						$required_levels[] = $level;
-					}
-				}
-
+			if ( in_array( $selling_option, array( \TUTOR\Course::SELLING_OPTION_MEMBERSHIP, \TUTOR\Course::SELLING_OPTION_ALL ), true ) ) {
+				$required_levels = $this->get_offered_levels( $course_id, $is_bundle );
 				if ( empty( $required_levels ) ) {
 					return $html;
 				}

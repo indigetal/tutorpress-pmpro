@@ -70,6 +70,13 @@ try {
 	update_post_meta( $b, 'tutor_course_selling_option', 'one_time' );
 	update_post_meta( $b, '_tutorpress_pmpro_levels', array( $lid ) );
 	update_pmpro_membership_level_meta( $lid, 'tutorpress_bundle_id', $b );
+	// Put both objects on sale with $e open and $lid closed. Direct writes, so no status hook reconciles the levels.
+	foreach ( array( $b, $p ) as $id ) {
+		$wpdb->update( $wpdb->posts, array( 'post_status' => 'publish' ), array( 'ID' => $id ) );
+		clean_post_cache( $id );
+	}
+	$wpdb->update( $wpdb->pmpro_membership_levels, array( 'allow_signups' => 1 ), array( 'id' => $e ) );
+	unset( $GLOBALS['pmpro_levels'][ $e ] );
 	do_action( 'rest_api_init' );
 	tutorpress_pmpro_lds_assert( false === apply_filters( 'is_course_purchasable', false, $b ), 'fe-marked' );
 	update_post_meta( $b, '_tutorpress_pmpro_levels', array( $lid, $e ) );
