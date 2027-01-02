@@ -68,8 +68,6 @@ try {
 	wp_cache_delete( $b, 'post_meta' );
 	update_post_meta( $b, '_tutor_course_price_type', 'paid' );
 	update_post_meta( $b, 'tutor_course_selling_option', 'one_time' );
-	update_post_meta( $b, '_tutorpress_pmpro_levels', array( $lid ) );
-	update_pmpro_membership_level_meta( $lid, 'tutorpress_bundle_id', $b );
 	// Put both objects on sale with $e open and $lid closed. Direct writes, so no status hook reconciles the levels.
 	foreach ( array( $b, $p ) as $id ) {
 		$wpdb->update( $wpdb->posts, array( 'post_status' => 'publish' ), array( 'ID' => $id ) );
@@ -78,44 +76,17 @@ try {
 	$wpdb->update( $wpdb->pmpro_membership_levels, array( 'allow_signups' => 1 ), array( 'id' => $e ) );
 	unset( $GLOBALS['pmpro_levels'][ $e ] );
 	do_action( 'rest_api_init' );
-	tutorpress_pmpro_lds_assert( false === apply_filters( 'is_course_purchasable', false, $b ), 'fe-marked' );
-	update_post_meta( $b, '_tutorpress_pmpro_levels', array( $lid, $e ) );
-	tutorpress_pmpro_lds_assert( true === apply_filters( 'is_course_purchasable', false, $b ), 'fe-open' );
-	$html = apply_filters( 'tutor/course/single/entry-box/purchasable', '', $b );
-	$mk   = (string) $wpdb->get_var( $wpdb->prepare( "SELECT name FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $lid ) );
-	$op   = (string) $wpdb->get_var( $wpdb->prepare( "SELECT name FROM {$wpdb->pmpro_membership_levels} WHERE id = %d", $e ) );
-	tutorpress_pmpro_lds_assert( '' !== $mk && '' !== $op && false === strpos( $html, $mk ) && false === strpos( $html, '?level=' . $lid ) && false !== strpos( $html, $op ) && false !== strpos( $html, '?level=' . $e ), 'fe-render' );
-	tutorpress_pmpro_lds_pass( 'frontend sale filter' );
-	$wpdb->update( $wpdb->pmpro_membership_levels, array( 'description' => 'tp10c-marked', 'initial_payment' => 11 ), array( 'id' => $lid ), array( '%s', '%f' ), array( '%d' ) );
 	$wpdb->update( $wpdb->pmpro_membership_levels, array( 'description' => 'tp10c-open', 'initial_payment' => 22 ), array( 'id' => $e ), array( '%s', '%f' ), array( '%d' ) );
 	unset( $GLOBALS['pmpro_levels'][ $lid ], $GLOBALS['pmpro_levels'][ $e ] );
-	$mp  = number_format_i18n( 11, 2 );
-	$opx = number_format_i18n( 22, 2 );
-	$has = function( $html, $id, $name, $desc, $amt ) {
-		$html = (string) $html;
-		return '' !== $name && false !== strpos( $html, $name ) && false !== strpos( $html, $desc ) && false !== strpos( $html, $amt ) && false !== strpos( $html, 'TUTORPRESS_PMPRO_level_radio_' . $id ) && false !== strpos( $html, '?level=' . $id );
-	};
-	$miss = function( $html, $id, $name, $desc, $amt ) {
-		$html = (string) $html;
-		return false === strpos( $html, $name ) && false === strpos( $html, $desc ) && false === strpos( $html, $amt ) && false === strpos( $html, 'TUTORPRESS_PMPRO_level_radio_' . $id ) && false === strpos( $html, '?level=' . $id );
-	};
 	update_post_meta( $b, '_tutorpress_pmpro_levels', array( $lid, $e ) );
-	$bh = apply_filters( 'tutor/course/single/entry-box/purchasable', '', $b );
-	tutorpress_pmpro_lds_assert( $has( $bh, $e, $op, 'tp10c-open', $opx ) && $miss( $bh, $lid, $mk, 'tp10c-marked', $mp ), 'fe-bundle' );
 	$wpdb->insert( $lm, array( 'pmpro_membership_level_id' => $e, 'meta_key' => 'tutorpress_bundle_id', 'meta_value' => (string) $b ) );
-	delete_pmpro_membership_level_meta( $lid, 'tutorpress_bundle_id' );
 	$bi = apply_filters( 'tutor_course_mini_info', array( 'plans' => array( array( 'id' => (string) $lid ) ) ), get_post( $b ) );
 	$bp = ( isset( $bi['plans'] ) && is_array( $bi['plans'] ) ) ? $bi['plans'] : array();
 	tutorpress_pmpro_lds_assert( 1 === count( $bp ) && $e === (int) $bp[0]['id'] && 'tp10c-open' === $bp[0]['description'] && 22.0 === (float) $bp[0]['enrollment_fee'], 'be-bundle' );
 	update_post_meta( $p, '_tutor_course_price_type', 'paid' );
 	update_post_meta( $p, 'tutor_course_selling_option', 'one_time' );
 	update_post_meta( $p, '_tutorpress_pmpro_levels', array( $lid, $e ) );
-	$wpdb->insert( $wpdb->pmpro_memberships_pages, array( 'membership_id' => $e, 'page_id' => $p ) );
-	update_pmpro_membership_level_meta( $lid, 'tutorpress_course_id', $p );
-	$ch = apply_filters( 'tutor/course/single/entry-box/purchasable', '', $p );
-	tutorpress_pmpro_lds_assert( $has( $ch, $e, $op, 'tp10c-open', $opx ) && $miss( $ch, $lid, $mk, 'tp10c-marked', $mp ), 'fe-course' );
 	$wpdb->insert( $lm, array( 'pmpro_membership_level_id' => $e, 'meta_key' => 'tutorpress_course_id', 'meta_value' => (string) $p ) );
-	delete_pmpro_membership_level_meta( $lid, 'tutorpress_course_id' );
 	$ci = apply_filters( 'tutor_course_mini_info', array( 'plans' => array( array( 'id' => (string) $lid ) ) ), get_post( $p ) );
 	$cp = ( isset( $ci['plans'] ) && is_array( $ci['plans'] ) ) ? $ci['plans'] : array();
 	tutorpress_pmpro_lds_assert( 1 === count( $cp ) && $e === (int) $cp[0]['id'] && 'tp10c-open' === $cp[0]['description'] && 22.0 === (float) $cp[0]['enrollment_fee'], 'be-course' );

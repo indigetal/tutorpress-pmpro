@@ -84,8 +84,6 @@ class Pricing_Display {
 		// Course loop/archive pricing
 		add_filter( 'get_tutor_course_price', array( $this, 'filter_get_tutor_course_price' ), 12, 2 );
 		add_filter( 'tutor_course_loop_price', array( $this, 'filter_course_loop_price_pmpro' ), 12, 2 );
-		// After Tutor Pro bundle filter (priority 100): bundles with PMPro levels are purchasable despite zero native Tutor prices.
-		add_filter( 'is_course_purchasable', array( $this, 'filter_bundle_purchasable' ), 101, 2 );
 		add_filter( 'tutor_course_sell_by', array( $this, 'filter_course_sell_by' ), 9, 1 );
 		
 		// Bundle course price override for bundle price calculation (TutorPress Gutenberg panel)
@@ -137,44 +135,6 @@ class Pricing_Display {
 		if ( $load ) {
 			wp_enqueue_style( 'tutorpress-pmpro-pricing', TUTORPRESS_PMPRO()->url . 'assets/css/pricing.css', array(), TUTORPRESS_PMPRO_VERSION );
 		}
-	}
-
-	/**
-	 * Mark PMPro-linked bundles as purchasable after Tutor Pro's native-price check.
-	 *
-	 * Tutor Pro sets is_course_purchasable false when get_raw_course_price is zero; in PMPro
-	 * mode that is expected while levels still define checkout pricing.
-	 *
-	 * @since 1.0.0
-	 *
-	 * @param bool $is_purchasable Whether the course or bundle is purchasable.
-	 * @param int  $course_id      Post ID (course or bundle).
-	 * @return bool
-	 */
-	public function filter_bundle_purchasable( $is_purchasable, $course_id ) {
-		$course_id = (int) $course_id;
-		if ( $course_id <= 0 ) {
-			return $is_purchasable;
-		}
-
-		if ( 'course-bundle' !== get_post_type( $course_id ) ) {
-			return $is_purchasable;
-		}
-
-		if ( ! tutor_utils()->has_pmpro( true ) ) {
-			return $is_purchasable;
-		}
-
-		if ( 'free' === get_post_meta( $course_id, '_tutor_course_price_type', true ) ) {
-			return $is_purchasable;
-		}
-
-		$level_ids = $this->get_level_ids_for_object( $course_id, true );
-		if ( ! empty( $level_ids ) ) {
-			return true;
-		}
-
-		return $is_purchasable;
 	}
 
 	/**
@@ -466,8 +426,7 @@ class Pricing_Display {
 			return $this->render_membership_price_button( $course_id );
 		}
 
-		// Phase 3: Get level IDs using bundle-specific or course-specific discovery
-		$level_ids = $this->get_level_ids_for_object( $course_id, $is_bundle );
+		$level_ids = $this->get_level_ids_for_object( $course_id );
 		if ( empty( $level_ids ) ) {
 			return $html;
 		}
@@ -518,8 +477,7 @@ class Pricing_Display {
 				return $p;
 			};
 
-			// Phase 3: Use bundle-specific or course-specific level discovery
-			$level_ids = $this->get_level_ids_for_object( $course_id, $is_bundle );
+			$level_ids = $this->get_level_ids_for_object( $course_id );
 			if ( is_array( $level_ids ) && ! empty( $level_ids ) ) {
 				foreach ( $level_ids as $lid ) {
 					$level = function_exists( 'pmpro_getLevel' ) ? pmpro_getLevel( (int) $lid ) : null;
@@ -685,17 +643,12 @@ class Pricing_Display {
 			return $price;
 		}
 
-		// Phase 3: Detect post type (course or bundle)
-		$post_type = get_post_type( $course_id );
-		$is_bundle = ( 'course-bundle' === $post_type );
-
 		// Respect free courses/bundles
 		if ( get_post_meta( $course_id, '_tutor_course_price_type', true ) === 'free' ) {
 			return $price;
 		}
 
-		// Phase 3: Get level IDs using bundle-specific or course-specific discovery
-		$level_ids = $this->get_level_ids_for_object( $course_id, $is_bundle );
+		$level_ids = $this->get_level_ids_for_object( $course_id );
 
 		if ( empty( $level_ids ) ) {
 			return $price;
@@ -809,7 +762,7 @@ class Pricing_Display {
 		}
 
 		// Get PMPro level IDs for this course
-		$level_ids = $this->get_level_ids_for_object( $course_id, false );
+		$level_ids = $this->get_level_ids_for_object( $course_id );
 
 		if ( empty( $level_ids ) ) {
 			// No PMPro levels, use native pricing
@@ -931,27 +884,24 @@ class Pricing_Display {
 	/**
 	 * Levels the price box offers. An unpublished object offers none, and a level with signups off is left out.
 	 *
-	 * @param int  $object_id Course or bundle post ID.
-	 * @param bool $is_bundle Whether the object is a bundle.
+	 * @param int $object_id Course or bundle post ID.
 	 * @return object[] PMPro level objects.
 	 */
-	private function get_offered_levels( $object_id, $is_bundle ) {
+	private function get_offered_levels( $object_id ) {
 		if ( 'publish' !== get_post_status( $object_id ) ) {
 			return array();
 		}
 		$option         = get_post_meta( $object_id, \TUTOR\Course::COURSE_SELLING_OPTION_META, true );
 		$full_site_only = \TUTORPRESS_PMPRO\PaidMembershipsPro::tutorpress_pmpro_membership_only_enabled() || \TUTOR\Course::SELLING_OPTION_MEMBERSHIP === $option;
 		$with_full_site = $full_site_only || \TUTOR\Course::SELLING_OPTION_ALL === $option;
-		$level_ids      = $full_site_only ? array() : $this->get_level_ids_for_object( $object_id, $is_bundle );
+		$level_ids      = $full_site_only ? array() : $this->get_level_ids_for_object( $object_id );
 		if ( $with_full_site ) {
 			$level_ids = array_unique( array_merge( $level_ids, \TUTORPRESS_PMPRO\PaidMembershipsPro::pmpro_get_active_full_site_levels() ) );
 		}
 		$levels = array();
 		foreach ( $level_ids as $level_id ) {
 			$level = pmpro_getLevel( $level_id );
-			$model = get_pmpro_membership_level_meta( $level_id, 'TUTORPRESS_PMPRO_membership_model', true );
-			$own   = ! in_array( $model, array( 'full_website_membership', 'category_wise_membership' ), true );
-			if ( $level && 1 === (int) $level->allow_signups && ( $with_full_site || $own ) ) {
+			if ( $level && 1 === (int) $level->allow_signups ) {
 				$levels[] = $level;
 			}
 		}
@@ -968,7 +918,7 @@ class Pricing_Display {
 		if ( ! tutor_utils()->has_pmpro( true ) || 'paid' !== get_post_meta( $object_id, '_tutor_course_price_type', true ) || \TUTOR\Course_List::is_public( $object_id ) ) {
 			return false;
 		}
-		if ( array() !== $this->get_offered_levels( $object_id, 'course-bundle' === get_post_type( $object_id ) ) ) {
+		if ( array() !== $this->get_offered_levels( $object_id ) ) {
 			return false;
 		}
 		return true !== $this->access_checker->has_course_access( $object_id, get_current_user_id() ) || ! $this->access_checker->is_restricted( $object_id );
@@ -1048,78 +998,7 @@ class Pricing_Display {
 			return $html;
 		}
 
-		// Determine which levels to show based on membership-only mode
-		$membership_only_enabled = \TUTORPRESS_PMPRO\PaidMembershipsPro::tutorpress_pmpro_membership_only_enabled();
-
-		if ( $membership_only_enabled ) {
-			$required_levels = $this->get_offered_levels( $course_id, $is_bundle );
-			if ( empty( $required_levels ) ) {
-				return $html;
-			}
-		} else {
-			// Phase 2: In hybrid mode, determine which levels to show based on selling option
-			// Phase 3: For courses, use Course::get_selling_option(); for bundles, read directly from meta
-			if ( ! $is_bundle ) {
-				// Course: use Tutor LMS helper method
-				$selling_option = \TUTOR\Course::get_selling_option( $course_id );
-			} else {
-				// Bundle: read selling option directly from meta (Course::get_selling_option() is course-specific)
-				$selling_option = get_post_meta( $course_id, 'tutor_course_selling_option', true );
-			}
-
-			if ( in_array( $selling_option, array( \TUTOR\Course::SELLING_OPTION_MEMBERSHIP, \TUTOR\Course::SELLING_OPTION_ALL ), true ) ) {
-				$required_levels = $this->get_offered_levels( $course_id, $is_bundle );
-				if ( empty( $required_levels ) ) {
-					return $html;
-				}
-			} else {
-				// For other selling options (one_time, subscription, both),
-				// show COURSE/BUNDLE-SPECIFIC PMPro levels (exclude full-site membership levels)
-
-				// Phase 3: Get level IDs using bundle-specific or course-specific discovery
-				$level_ids = $this->get_level_ids_for_object( $course_id, $is_bundle );
-
-				if ( empty( $level_ids ) ) {
-					// No PMPro level associations found, return original HTML
-					return $html;
-				}
-
-				// Get full level objects
-				$required_levels = array();
-				foreach ( $level_ids as $lid ) {
-					$level = pmpro_getLevel( $lid );
-					if ( $level ) {
-						$required_levels[] = $level;
-					}
-				}
-
-				if ( empty( $required_levels ) ) {
-					return $html;
-				}
-
-				// Filter out full-site and category-wise membership levels - only show course-specific levels
-				$course_specific_levels = array();
-				foreach ( $required_levels as $level ) {
-					$level_id         = is_object( $level ) ? $level->id : $level;
-					$membership_model = get_pmpro_membership_level_meta( $level_id, 'TUTORPRESS_PMPRO_membership_model', true );
-
-					// Include level if it does NOT have a membership_model meta (course-specific)
-					// OR if it has a model that is NOT full_website_membership or category_wise_membership
-					if ( empty( $membership_model ) ||
-						 ( $membership_model !== 'full_website_membership' &&
-						   $membership_model !== 'category_wise_membership' ) ) {
-						$course_specific_levels[] = $level;
-					}
-				}
-
-				if ( empty( $course_specific_levels ) ) {
-					// All levels were full-site or category membership, return original HTML
-					return $html;
-				}
-
-				$required_levels = $course_specific_levels;
-			}
-		}
+		$required_levels = $this->get_offered_levels( $course_id );
 
 		// Calculate active prices for all levels (Step 3.4b: Dynamic Pricing)
 		// This ensures frontend displays reflect real-time sale status with zero delay
@@ -1561,66 +1440,14 @@ class Pricing_Display {
 	}
 
 	/**
-	 * Get PMPro level IDs for a course or bundle.
-	 *
-	 * Phase 3: Helper method to discover PMPro levels associated with a course or bundle.
-	 * Uses bundle-specific meta key (tutorpress_bundle_id) for bundles and course-specific
-	 * meta key (tutorpress_course_id) for courses. Retired and unlinked pairs are omitted.
-	 * A non-ok removal read returns no IDs.
+	 * Get the PMPro level IDs a course or bundle has on sale, in the instructor's saved order.
 	 *
 	 * @since 1.0.0
-	 * @param int  $object_id Course or bundle post ID.
-	 * @param bool $is_bundle Whether the object is a bundle (true) or course (false).
+	 * @param int $object_id Course or bundle post ID.
 	 * @return array Array of PMPro level IDs.
 	 */
-	private function get_level_ids_for_object( $object_id, $is_bundle = false ) {
-		global $wpdb;
-		$level_ids = array();
-
-		// Primary: pmpro_memberships_pages table (works for both courses and bundles)
-		if ( isset( $wpdb->pmpro_memberships_pages ) ) {
-			$level_ids = $wpdb->get_col(
-				$wpdb->prepare(
-					"SELECT membership_id FROM {$wpdb->pmpro_memberships_pages} WHERE page_id = %d",
-					$object_id
-				)
-			);
-		}
-
-		// Secondary: post meta (_tutorpress_pmpro_levels) - same for both courses and bundles
-		$meta_ids = get_post_meta( $object_id, '_tutorpress_pmpro_levels', true );
-		if ( is_array( $meta_ids ) && ! empty( $meta_ids ) ) {
-			$level_ids = array_merge( $level_ids, $meta_ids );
-		}
-
-		// Tertiary: reverse meta lookup
-		// For bundles: use tutorpress_bundle_id
-		// For courses: use tutorpress_course_id
-		if ( isset( $wpdb->pmpro_membership_levelmeta ) ) {
-			$meta_key = $is_bundle ? 'tutorpress_bundle_id' : 'tutorpress_course_id';
-			$reverse_ids = $wpdb->get_col(
-				$wpdb->prepare(
-					"SELECT pmpro_membership_level_id FROM {$wpdb->pmpro_membership_levelmeta} WHERE meta_key = %s AND meta_value = %s",
-					$meta_key,
-					(string) $object_id
-				)
-			);
-			$level_ids = array_merge( $level_ids, $reverse_ids );
-		}
-
-		// Remove duplicates and ensure integers
-		$level_ids = array_map( 'intval', array_unique( $level_ids ) );
-		$level_ids = array_filter( $level_ids ); // Remove zeros
-
-		$marked = \TUTORPRESS_PMPRO\PMPro_Level_Removal_State::get_marked( $object_id );
-		if ( 'ok' !== $marked['result'] ) {
-			return array();
-		}
-		if ( empty( $marked['level_ids'] ) ) {
-			return $level_ids;
-		}
-
-		return array_values( array_diff( $level_ids, array_map( 'intval', $marked['level_ids'] ) ) );
+	private function get_level_ids_for_object( $object_id ) {
+		return \TUTORPRESS_PMPRO\PMPro_Level_Sale_Rule::listed_level_ids( (int) $object_id, true );
 	}
 
 	/**
