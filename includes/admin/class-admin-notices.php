@@ -14,6 +14,8 @@
 namespace TUTORPRESS_PMPRO\Admin;
 
 use TUTOR\Input;
+use TUTORPRESS_PMPRO\PMPro_Level_Resolver;
+use TUTORPRESS_PMPRO\PMPro_Level_Sale_Rule;
 
 /**
  * Admin Notices class.
@@ -93,28 +95,75 @@ class Admin_Notices {
 			$object_type = 'course';
 			$heading_text = __( 'TutorPress Course Level', 'tutorpress-pmpro' );
 		}
-		
+		$hidden_plan_message = $this->get_hidden_plan_message( $level_id, (int) $object_id, $object_type );
+
 		?>
 		<tr>
 			<td colspan="2">
-				<div class="pmpro_course_association_notice" style="background: #f7f7f7; border-left: 4px solid #72aee6; padding: 12px 15px; margin: 10px 0;">
-					<p style="margin: 0; font-size: 13px; color: #333;">
-						<span class="dashicons dashicons-welcome-learn-more" style="font-size: 16px; vertical-align: middle; color: #72aee6;"></span>
+				<div class="pmpro_course_association_notice pmpro_message pmpro_info">
+					<p>
+						<span class="dashicons dashicons-welcome-learn-more"></span>
 						<strong><?php echo esc_html( $heading_text ); ?></strong>
 						<br>
-						<span style="margin-left: 22px; color: #666;">
+						<span class="description">
 							<?php 
 							printf(
 								__( 'This membership level is managed by TutorPress for: %s', 'tutorpress-pmpro' ),
-								'<a href="' . esc_url( $object_edit_url ) . '" target="_blank" style="text-decoration: none;">' . esc_html( $object_title ) . ' <span class="dashicons dashicons-external" style="font-size: 14px; text-decoration: none;"></span></a>'
+								'<a href="' . esc_url( $object_edit_url ) . '" target="_blank">' . esc_html( $object_title ) . ' <span class="dashicons dashicons-external"></span></a>'
 							);
 							?>
 						</span>
 					</p>
+					<?php if ( '' !== $hidden_plan_message ) : ?>
+						<p>
+							<?php echo wp_kses_post( $hidden_plan_message ); ?>
+						</p>
+					<?php endif; ?>
 				</div>
 			</td>
 		</tr>
 		<?php
+	}
+
+	/**
+	 * Explain why the selling option hides this level's plan, or return an empty string when it doesn't.
+	 *
+	 * @since 1.0.9
+	 *
+	 * @param int    $level_id    PMPro level id.
+	 * @param int    $object_id   Course or bundle id.
+	 * @param string $object_type `course` or `bundle`.
+	 * @return string
+	 */
+	private function get_hidden_plan_message( int $level_id, int $object_id, string $object_type ): string {
+		if ( 'free' === get_post_meta( $object_id, '_tutor_course_price_type', true ) ) {
+			return '';
+		}
+		$labels = array(
+			'one_time'     => __( 'One-time purchase only', 'tutorpress-pmpro' ),
+			'subscription' => __( 'Subscription only', 'tutorpress-pmpro' ),
+			'membership'   => __( 'Membership only', 'tutorpress-pmpro' ),
+		);
+		$option = (string) get_post_meta( $object_id, 'tutor_course_selling_option', true );
+		if ( ! isset( $labels[ $option ] ) ) {
+			return '';
+		}
+		$resolved = PMPro_Level_Resolver::resolve( $object_id );
+		if ( ! in_array( $level_id, $resolved['owned'], true ) ) {
+			return '';
+		}
+		$kind = in_array( $level_id, $resolved['one_time'], true ) ? 'one_time' : 'recurring';
+		if ( PMPro_Level_Sale_Rule::kind_offered( $object_id, $kind ) ) {
+			return '';
+		}
+		if ( 'bundle' === $object_type ) {
+			/* translators: %s: the bundle's selling option, such as "Subscription only". */
+			$message = __( 'This plan is hidden on the bundle page because the bundle\'s selling option is “%s”. If signups are on, people can still buy it directly through Paid Memberships Pro. To show it on the bundle page, change the bundle\'s selling option.', 'tutorpress-pmpro' );
+		} else {
+			/* translators: %s: the course's selling option, such as "Subscription only". */
+			$message = __( 'This plan is hidden on the course page because the course\'s selling option is “%s”. If signups are on, people can still buy it directly through Paid Memberships Pro. To show it on the course page, change the course\'s selling option.', 'tutorpress-pmpro' );
+		}
+		return sprintf( $message, $labels[ $option ] );
 	}
 
 	/**
@@ -255,32 +304,30 @@ class Admin_Notices {
 		$object_edit_url = admin_url( 'post.php?post=' . $object_id . '&action=edit' );
 		
 		// Different styling for scheduled vs active sales
-		$bg_color = ( $sale_status === 'scheduled' ) ? '#fff3cd' : '#d7f1ff';
-		$border_color = ( $sale_status === 'scheduled' ) ? '#ffc107' : '#0073aa';
-		$heading_color = ( $sale_status === 'scheduled' ) ? '#856404' : '#0073aa';
+		$notice_class = ( $sale_status === 'scheduled' ) ? 'pmpro_alert' : 'pmpro_info';
 		$heading_text = ( $sale_status === 'scheduled' ) ? __( 'Scheduled Sale', 'tutorpress-pmpro' ) : __( 'Sale Price Active', 'tutorpress-pmpro' );
 		$icon = ( $sale_status === 'scheduled' ) ? 'clock' : 'tag';
 		
 		?>
-		<div class="pmpro_sale_price_notice" style="background: <?php echo esc_attr( $bg_color ); ?>; border-left: 4px solid <?php echo esc_attr( $border_color ); ?>; padding: 12px 15px; margin-top: 20px;">
-			<h3 style="margin-top: 0; color: <?php echo esc_attr( $heading_color ); ?>;">
-				<span class="dashicons dashicons-<?php echo esc_attr( $icon ); ?>" style="font-size: 20px; vertical-align: middle;"></span>
+		<div class="pmpro_sale_price_notice pmpro_message <?php echo esc_attr( $notice_class ); ?>">
+			<h3>
+				<span class="dashicons dashicons-<?php echo esc_attr( $icon ); ?>"></span>
 				<?php echo esc_html( $heading_text ); ?>
 			</h3>
-			<p style="margin: 8px 0;">
-				<strong><?php esc_html_e( 'Regular Price:', 'tutorpress-pmpro' ); ?></strong> 
-				<span style="text-decoration: line-through; opacity: 0.6;"><?php echo esc_html( $regular_price_formatted ); ?></span>
+			<p>
+				<strong><?php esc_html_e( 'Regular Price:', 'tutorpress-pmpro' ); ?></strong>
+				<del><?php echo pmpro_escape_price( $regular_price_formatted ); ?></del>
 				&nbsp;&nbsp;
 				<strong><?php esc_html_e( 'Sale Price:', 'tutorpress-pmpro' ); ?></strong> 
-				<span style="color: <?php echo esc_attr( $heading_color ); ?>; font-weight: bold;"><?php echo esc_html( $sale_price_formatted ); ?></span>
+				<strong><?php echo pmpro_escape_price( $sale_price_formatted ); ?></strong>
 			</p>
 			<?php if ( $schedule_text ) : ?>
-				<p style="margin: 8px 0;">
+				<p>
 					<strong><?php esc_html_e( 'Schedule:', 'tutorpress-pmpro' ); ?></strong> 
 					<?php echo esc_html( $schedule_text ); ?>
 				</p>
 			<?php endif; ?>
-			<p style="margin: 8px 0; font-style: italic; color: #666;">
+			<p class="description">
 				<?php 
 				$associated_label = ( 'bundle' === $object_type ) ? __( 'bundle', 'tutorpress-pmpro' ) : __( 'course', 'tutorpress-pmpro' );
 				printf(
@@ -290,7 +337,7 @@ class Admin_Notices {
 				);
 				?>
 			</p>
-			<p style="margin: 8px 0 0 0; font-size: 12px; color: #666;">
+			<p class="description">
 				<strong><?php esc_html_e( 'Note:', 'tutorpress-pmpro' ); ?></strong>
 				<?php 
 				if ( $sale_status === 'scheduled' ) {

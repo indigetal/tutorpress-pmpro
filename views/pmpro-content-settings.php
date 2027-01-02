@@ -10,7 +10,7 @@
  */
 
 ?>
-<div id="tutorpress-pmpro-setting-wrapper" style="background: white; padding: 10px 20px;">
+<div id="tutorpress-pmpro-setting-wrapper">
     <h3><?php esc_html_e( 'Tutor LMS Content Settings', 'tutorpress-pmpro' ); ?></h3>
 
 	<?php
@@ -113,7 +113,7 @@
 							esc_html_e( 'Not set', 'tutorpress-pmpro' );
 						}
 						?>
-						<p style="margin: 5px 0 0 0; font-size: 12px; color: #666;">
+						<p class="description">
 							<?php esc_html_e( '(Only site administrators can change the membership model)', 'tutorpress-pmpro' ); ?>
 						</p>
 					</td>
@@ -145,7 +145,7 @@
 								esc_html_e( 'No categories assigned', 'tutorpress-pmpro' );
 							}
 							?>
-							<p style="margin: 5px 0 0 0; font-size: 12px; color: #666;">
+							<p class="description">
 								<?php esc_html_e( '(Only site administrators can modify categories)', 'tutorpress-pmpro' ); ?>
 							</p>
 						</td>
@@ -156,7 +156,7 @@
 					<th width="200"><label><?php esc_html_e( 'Recommend badge', 'tutorpress-pmpro' ); ?>:</label></th>
 					<td>
 						<?php echo $highlight ? '✓ ' . esc_html__( 'Yes', 'tutorpress-pmpro' ) : '✗ ' . esc_html__( 'No', 'tutorpress-pmpro' ); ?>
-						<p style="margin: 5px 0 0 0; font-size: 12px; color: #666;">
+						<p class="description">
 							<?php esc_html_e( '(Only site administrators can change this setting)', 'tutorpress-pmpro' ); ?>
 						</p>
 					</td>

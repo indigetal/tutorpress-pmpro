@@ -161,7 +161,7 @@ class Earnings_Debug_Page {
 							<?php if ( $row->actual_pmpro_id ) : ?>
 								#<?php echo esc_html( $row->actual_pmpro_id ); ?>
 							<?php else : ?>
-								<span style="color: #999;">
+								<span class="tutor-color-muted">
 									#<?php echo esc_html( $row->pmpro_order_id ); ?> (deleted)
 								</span>
 							<?php endif; ?>
@@ -170,11 +170,11 @@ class Earnings_Debug_Page {
 						<td>$<?php echo esc_html( number_format( $row->admin_amount, 2 ) ); ?></td>
 						<td>
 							<?php if ( $row->earning_status === 'VALID' ) : ?>
-								<span class="dashicons dashicons-yes-alt" style="color: green;"></span> Valid
+								<span class="dashicons dashicons-yes-alt tutor-color-success"></span> Valid
 							<?php elseif ( $row->earning_status === 'ORPHANED' ) : ?>
-								<span class="dashicons dashicons-warning" style="color: red;"></span> Orphaned
+								<span class="dashicons dashicons-warning tutor-color-danger"></span> Orphaned
 							<?php else : ?>
-								<span class="dashicons dashicons-dismiss" style="color: orange;"></span> Invalid
+								<span class="dashicons dashicons-dismiss tutor-color-warning"></span> Invalid
 							<?php endif; ?>
 						</td>
 						<td><?php echo esc_html( $row->created_at ); ?></td>
@@ -182,7 +182,7 @@ class Earnings_Debug_Page {
 				<?php endforeach; ?>
 			</tbody>
 		</table>
-		<p class="description" style="margin-top: 10px;">Showing up to 50 most recent earnings records.</p>
+		<p class="description">Showing up to 50 most recent earnings records.</p>
 		<?php
 	}
 
